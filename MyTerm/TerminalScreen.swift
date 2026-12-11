@@ -32,6 +32,18 @@ private final class KeyScrollView: UIScrollView {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
 }
 
+private final class AccessoryTerminalView: TerminalView {
+    var handleModifiedInput: ((String) -> Bool)?
+
+    override func insertText(_ text: String) {
+        if handleModifiedInput?(text) != true { super.insertText(text) }
+    }
+
+    override func deleteBackward() {
+        if handleModifiedInput?("\u{7F}") != true { super.deleteBackward() }
+    }
+}
+
 @MainActor
 final class TerminalController: UIViewController, TerminalViewDelegate {
     var levels: [KeyLevel] {
@@ -42,7 +54,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     private let editKeys: () -> Void
     private let finished: (Error?) -> Void
     private let session = SSHSession()
-    private let terminal = TerminalView(frame: .zero)
+    private let terminal = AccessoryTerminalView(frame: .zero)
     private let keyScroll = KeyScrollView()
     private let bar = UIStackView()
     private let levelButton = UIButton(configuration: .plain())
@@ -52,8 +64,10 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     private var measuredScale: CGFloat = 0
     private var task: Task<Void, Never>?
     private var barState = KeyBarState()
+    private var modifiers = ModifierLatch()
     private var offsetBeforePicker: CGFloat = 0
     private var arrowDirection: ArrowDirection?
+    private weak var arrowButton: UIButton?
     private var arrowRepeat: Task<Void, Never>?
     private var keyboardButton: UIButton!
 
@@ -77,6 +91,12 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
         terminal.enableRectangularAreaChecksum = false
         terminal.terminalDelegate = self
         terminal.contentInsetAdjustmentBehavior = .never
+        terminal.handleModifiedInput = { [weak self] text in
+            guard let self, !text.isEmpty, !modifiers.active.isEmpty else { return false }
+            let action: KeyAction = text == "\n" ? .enter : text == "\u{7F}" ? .backspace : .text
+            sendStrokes([.init(action: action, text: text)])
+            return true
+        }
 
         let accessory = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
         accessory.autoresizingMask = .flexibleWidth
@@ -113,8 +133,6 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
         ])
         terminal.inputAccessoryView = accessory
         refreshBar()
-        NotificationCenter.default.addObserver(self, selector: #selector(controlReset),
-                                               name: .terminalViewControlModifierReset, object: terminal)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardHidden),
                                                name: UIResponder.keyboardDidHideNotification, object: nil)
 
@@ -241,19 +259,38 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
         for slot in 0..<count {
             var configuration = UIButton.Configuration.plain()
             configuration.contentInsets = .init(top: 0, leading: 1, bottom: 0, trailing: 1)
+            configuration.titleLineBreakMode = .byTruncatingTail
+            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+                return attributes
+            }
             let button = UIButton(configuration: configuration)
             button.tag = slot
-            let isControl: Bool
             if barState.choosingLevel {
-                button.configuration?.title = levels[slot].name.isEmpty ? "\(slot + 1)" : levels[slot].name
-                isControl = slot == barState.level
-                if isControl { button.accessibilityTraits.insert(.selected) }
+                button.configuration?.title = levels[slot].name.isEmpty ? "\(slot + 1)" : levels[slot].name.lowercased()
+                button.accessibilityLabel = "Level \(slot + 1): \(levels[slot].name)"
+                let selected = slot == barState.level
+                button.configuration?.baseForegroundColor = selected ? .systemYellow : .white
+                if selected { button.accessibilityTraits.insert(.selected) }
             } else {
                 let key = levels[barState.level].keys[slot]
                 button.configuration?.title = key.displayLabel
+                button.configuration?.baseForegroundColor = .white
                 button.accessibilityLabel = key.label.isEmpty ? key.action.title : "\(key.label), \(key.action.title)"
-                isControl = key.action == .control && terminal.controlModifier
-                if key.action == .arrows {
+                if let modifier = key.action.modifier {
+                    styleModifier(button, modifier: modifier)
+                    button.accessibilityHint = "Tap for the next key. Double-tap to lock."
+                    button.accessibilityCustomActions = [
+                        UIAccessibilityCustomAction(name: "Toggle lock") { [weak self] _ in
+                            guard let self else { return false }
+                            self.modifiers.toggleLock(modifier)
+                            self.refreshModifiers()
+                            return true
+                        }
+                    ]
+                } else if key.action == .arrows {
+                    styleArrow(button, direction: nil)
                     let drag = UIPanGestureRecognizer(target: self, action: #selector(dragArrows))
                     button.addGestureRecognizer(drag)
                     keyScroll.panGestureRecognizer.require(toFail: drag)
@@ -265,12 +302,16 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
                     }
                 }
             }
-            button.configuration?.baseForegroundColor = isControl ? .systemYellow : .white
-            button.titleLabel?.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
-            button.titleLabel?.lineBreakMode = .byTruncatingTail
+            button.titleLabel?.numberOfLines = 1
             button.addTarget(self, action: #selector(tapKey), for: .touchUpInside)
             bar.addArrangedSubview(button)
             button.widthAnchor.constraint(equalTo: keyScroll.frameLayoutGuide.widthAnchor, multiplier: 1.0 / 7).isActive = true
+        }
+        if count < 7 {
+            let spacer = UIView()
+            bar.addArrangedSubview(spacer)
+            spacer.widthAnchor.constraint(equalTo: keyScroll.frameLayoutGuide.widthAnchor,
+                                          multiplier: Double(7 - count) / 7).isActive = true
         }
         keyScroll.layoutIfNeeded()
         let maximum = max(0, keyScroll.contentSize.width - keyScroll.bounds.width)
@@ -285,26 +326,46 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
 
     @objc private func tapKey(_ sender: UIButton) {
         let wasChoosing = barState.choosingLevel
-        let key = barState.tap(sender.tag, levels: levels)
-        switch key?.action {
-        case .control:
-            if terminal.controlModifier {
-                terminal.controlModifier = false
-            } else {
-                terminal.controlModifier = true
-                refreshBar()
-            }
-        case .home: terminal.sendKeyHome()
-        case .end: terminal.sendKeyEnd()
-        case .arrows: break
-        case .some(_):
-            if let text = key?.payload, !text.isEmpty { terminal.send(txt: text) }
-        case nil:
+        guard let key = barState.tap(sender.tag, levels: levels) else {
             if wasChoosing {
                 refreshBar(offset: 0)
                 keyScroll.flashScrollIndicators()
             }
+            return
         }
+        if let modifier = key.action.modifier {
+            modifiers.tap(modifier, at: ProcessInfo.processInfo.systemUptime)
+            refreshModifiers()
+        } else if key.action != .arrows {
+            sendStrokes(key.keyStrokes)
+        }
+    }
+
+    private func refreshModifiers() {
+        guard !barState.choosingLevel else { return }
+        let keys = levels[barState.level].keys
+        for case let button as UIButton in bar.arrangedSubviews {
+            if let modifier = keys[button.tag].action.modifier { styleModifier(button, modifier: modifier) }
+        }
+    }
+
+    private func styleModifier(_ button: UIButton, modifier: KeyModifiers) {
+        let active = modifiers.active.contains(modifier)
+        let locked = modifiers.locked.contains(modifier)
+        button.configuration?.baseForegroundColor = active && !locked ? .systemYellow : .white
+        button.backgroundColor = locked ? UIColor(red: 0.30, green: 0.23, blue: 0.08, alpha: 1) : .clear
+        button.accessibilityValue = locked ? "Locked" : active ? "Next key" : "Off"
+    }
+
+    private func sendStrokes(_ strokes: [KeyStroke]) {
+        guard !strokes.isEmpty, strokes.contains(where: { $0.action != .text || !$0.text.isEmpty }) else { return }
+        let latched = modifiers.consume()
+        let cursor = terminal.terminalInputStateSnapshot()?.applicationCursor ?? false
+        let payload = strokes.enumerated().map { index, stroke in
+            stroke.encode(with: index == 0 ? latched : modifiers.locked, applicationCursor: cursor)
+        }.joined()
+        if !payload.isEmpty { terminal.send(txt: payload) }
+        refreshModifiers()
     }
 
     @objc private func dragArrows(_ gesture: UIPanGestureRecognizer) {
@@ -316,6 +377,8 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
                 stopArrows()
                 if let direction {
                     arrowDirection = direction
+                    arrowButton = gesture.view as? UIButton
+                    if let arrowButton { styleArrow(arrowButton, direction: direction) }
                     sendArrow(direction)
                     if gesture.state != .ended {
                         arrowRepeat = Task { [weak self] in
@@ -334,6 +397,10 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     }
 
     private func sendArrow(_ direction: ArrowDirection) {
+        if !modifiers.active.isEmpty {
+            sendStrokes([.init(action: direction.action)])
+            return
+        }
         switch direction {
         case .left: terminal.sendKeyLeft()
         case .right: terminal.sendKeyRight()
@@ -346,9 +413,22 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
         arrowRepeat?.cancel()
         arrowRepeat = nil
         arrowDirection = nil
+        if let arrowButton { styleArrow(arrowButton, direction: nil) }
+        arrowButton = nil
     }
 
-    @objc private func controlReset() { refreshBar() }
+    private func styleArrow(_ button: UIButton, direction: ArrowDirection?) {
+        let key = levels[barState.level].keys
+        let label = key.indices.contains(button.tag) ? key[button.tag].label.lowercased() : ""
+        let icon = direction.map { "arrow.\($0.rawValue)" } ?? "arrow.up.and.down.and.arrow.left.and.right"
+        let showIcon = direction != nil || label.isEmpty
+        button.configuration?.title = showIcon ? nil : label
+        button.configuration?.image = showIcon ? UIImage(systemName: icon) : nil
+        button.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+            pointSize: direction == nil ? 20 : 29, weight: .semibold
+        )
+    }
+
     @objc private func keyboardHidden() { stopArrows() }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) { session.send(data) }

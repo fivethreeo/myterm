@@ -2,6 +2,8 @@ import Foundation
 
 enum KeyAction: String, Codable, CaseIterable {
     case start = "^A", colon = ":", tab = "Tab", arrows = "✥", home = "Home", end = "End", control = "Ctrl"
+    case alt = "Alt", shift = "Shift", combo = "Combo"
+    case up = "↑", down = "↓", left = "←", right = "→"
     case escape = "Esc", shiftTab = "⇤", pageUp = "PgUp", pageDown = "PgDn"
     case insert = "Ins", delete = "Del", backspace = "⌫", enter = "↵"
     case interrupt = "^C", eof = "^D", suspend = "^Z"
@@ -13,6 +15,10 @@ enum KeyAction: String, Codable, CaseIterable {
     var title: String {
         switch self {
         case .arrows: "Drag for arrows"
+        case .up: "Up arrow"
+        case .down: "Down arrow"
+        case .left: "Left arrow"
+        case .right: "Right arrow"
         case .backspace: "Backspace"
         case .enter: "Return"
         case .shiftTab: "Shift-Tab"
@@ -52,8 +58,21 @@ enum KeyAction: String, Codable, CaseIterable {
         case .f11: "\u{1B}[23~"
         case .f12: "\u{1B}[24~"
         case .colon, .slash, .dash, .pipe, .tilde, .backtick: rawValue
-        case .control, .arrows, .home, .end, .text: nil
+        case .control, .alt, .shift, .combo, .arrows, .up, .down, .left, .right, .home, .end, .text: nil
         }
+    }
+
+    var modifier: KeyModifiers? {
+        switch self {
+        case .control: .control
+        case .alt: .alt
+        case .shift: .shift
+        default: nil
+        }
+    }
+
+    static var strokeActions: [Self] {
+        allCases.filter { $0.modifier == nil && $0 != .arrows && $0 != .combo }
     }
 }
 
@@ -61,16 +80,140 @@ struct KeyBinding: Codable, Equatable {
     var action: KeyAction
     var label = ""
     var text = ""
+    var strokes: [KeyStroke]? = nil
 
-    var displayLabel: String { label.isEmpty ? action.rawValue : label }
-    var payload: String? { action == .text ? text : action.sequence }
+    var displayLabel: String {
+        if !label.isEmpty { return label.lowercased() }
+        return action == .start ? "Ctrl-A" : action.rawValue.lowercased()
+    }
+
+    var keyStrokes: [KeyStroke] {
+        if action == .combo { return strokes ?? [] }
+        return [.init(action: action, text: text)]
+    }
+}
+
+struct KeyModifiers: OptionSet, Codable {
+    let rawValue: Int
+    static let shift = Self(rawValue: 1)
+    static let alt = Self(rawValue: 2)
+    static let control = Self(rawValue: 4)
+}
+
+struct ModifierLatch {
+    private(set) var armed: KeyModifiers = []
+    private(set) var locked: KeyModifiers = []
+    private var lastTap: (modifier: KeyModifiers, time: TimeInterval)?
+    var active: KeyModifiers { armed.union(locked) }
+
+    mutating func tap(_ modifier: KeyModifiers, at time: TimeInterval) {
+        if locked.contains(modifier) {
+            locked.remove(modifier)
+            lastTap = nil
+        } else if armed.contains(modifier) {
+            let doubleTap = lastTap.map { $0.modifier == modifier && (0...0.35).contains(time - $0.time) } ?? false
+            armed.remove(modifier)
+            if doubleTap { locked.insert(modifier) }
+            lastTap = nil
+        } else {
+            armed.insert(modifier)
+            lastTap = (modifier, time)
+        }
+    }
+
+    mutating func toggleLock(_ modifier: KeyModifiers) {
+        armed.remove(modifier)
+        if locked.contains(modifier) { locked.remove(modifier) }
+        else { locked.insert(modifier) }
+        lastTap = nil
+    }
+
+    mutating func consume() -> KeyModifiers {
+        let current = active
+        armed = []
+        lastTap = nil
+        return current
+    }
+}
+
+struct KeyStroke: Codable, Equatable {
+    var action: KeyAction = .text
+    var text = ""
+    var modifiers: KeyModifiers = []
+
+    private static let shifted = Dictionary(uniqueKeysWithValues:
+        zip("`1234567890-=[]\\;',./", "~!@#$%^&*()_+{}|:\"<>?"))
+
+    func encode(with latched: KeyModifiers = [], applicationCursor: Bool = false) -> String {
+        let modifiers = self.modifiers.union(latched).intersection([.shift, .alt, .control])
+        let esc = "\u{1B}"
+        let csi = esc + "["
+        let parameter = modifiers.rawValue + 1
+        let ending: String?
+        switch action {
+        case .up: ending = "A"
+        case .down: ending = "B"
+        case .right: ending = "C"
+        case .left: ending = "D"
+        case .home: ending = "H"
+        case .end: ending = "F"
+        default: ending = nil
+        }
+        if let ending {
+            if modifiers.isEmpty { return (applicationCursor ? esc + "O" : csi) + ending }
+            return csi + "1;\(parameter)" + ending
+        }
+
+        if action == .tab || action == .shiftTab {
+            let modifiers = action == .shiftTab ? modifiers.union(.shift) : modifiers
+            if modifiers.contains(.control) {
+                return csi + "27;\(modifiers.rawValue + 1);9~"
+            }
+            if modifiers.contains(.shift) {
+                return (modifiers.contains(.alt) ? esc : "") + csi + "Z"
+            }
+        }
+        if action == .enter && (modifiers.contains(.shift) || modifiers.contains(.control)) {
+            return csi + "27;\(parameter);13~"
+        }
+        if !modifiers.isEmpty, let sequence = action.sequence {
+            if sequence.hasPrefix(csi), sequence.hasSuffix("~") {
+                return sequence.dropLast() + ";\(parameter)~"
+            }
+            if [.f1, .f2, .f3, .f4].contains(action) {
+                return csi + "1;\(parameter)" + sequence.suffix(1)
+            }
+        }
+
+        var result = action == .text ? text : (action.sequence ?? "")
+        if modifiers.contains(.control), action == .backspace {
+            result = "\u{08}"
+        } else if action == .text {
+            if modifiers.contains(.shift) {
+                result = String(result.map { Self.shifted[$0] ?? $0 }).uppercased()
+            }
+            if modifiers.contains(.control) {
+                result = result.unicodeScalars.map { scalar in
+                    switch scalar.value {
+                    case 32, 50: return "\u{00}"
+                    case 51...55: return String(UnicodeScalar(scalar.value - 24)!)
+                    case 56, 63: return "\u{7F}"
+                    case 64...95, 97...122: return String(UnicodeScalar(scalar.value & 31)!)
+                    default: return String(scalar)
+                    }
+                }.joined()
+            }
+        }
+        guard !result.isEmpty else { return "" }
+        return (modifiers.contains(.alt) ? esc : "") + result
+    }
 }
 
 struct KeyLevel: Codable, Equatable {
     var name: String
     var keys: [KeyBinding]
 
-    static let defaults: [Self] = [
+    private static let legacyDefaults: [Self] = [
         .level("Shell", [.start, .colon, .tab, .arrows, .home, .end, .control, .escape, .slash, .dash, .pipe]),
         .level("Move", [.pageUp, .pageDown, .insert, .delete, .backspace, .enter, .escape]),
         .level("Ctrl", [.interrupt, .eof, .suspend, .control, .shiftTab, .enter, .escape]),
@@ -80,11 +223,17 @@ struct KeyLevel: Codable, Equatable {
         .level("Extra", [.escape, .tab, .control, .arrows, .home, .end, .enter])
     ]
 
+    static let defaults: [Self] =
+        [.level("Shell", [.start, .colon, .tab, .arrows, .home, .end, .control, .alt])]
+        + (2...7).map { .level("\($0)", []) }
+
     static func decode(_ data: Data) -> [Self] {
         guard let levels = try? JSONDecoder().decode([Self].self, from: data),
-              levels.count == defaults.count, levels.allSatisfy({ $0.keys.count >= 7 })
+              levels.count == defaults.count
         else { return defaults }
-        return levels
+        return levels.enumerated().map { index, level in
+            level == legacyDefaults[index] ? defaults[index] : level
+        }
     }
 
     private static func level(_ name: String, _ actions: [KeyAction]) -> Self {
@@ -114,6 +263,15 @@ struct KeyBarState {
 
 enum ArrowDirection: String, CaseIterable {
     case up, down, left, right
+
+    var action: KeyAction {
+        switch self {
+        case .up: .up
+        case .down: .down
+        case .left: .left
+        case .right: .right
+        }
+    }
 
     static func drag(horizontal: Double, vertical: Double) -> Self? {
         guard max(abs(horizontal), abs(vertical)) >= 12 else { return nil }

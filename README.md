@@ -8,9 +8,11 @@ Enter the host, username, and port, then use a password or import an OpenSSH Ed2
 
 The terminal targets 90 columns in portrait on an iPhone SE. Its keyboard shows seven keys and a pinned Levels button in one row. The first level starts with:
 
-`Ctrl-A` · `:` · `Tab` · `Drag arrows` · `Home` · `End` · `Ctrl` · `Levels`
+`Ctrl-A` · `:` · `tab` · `drag arrows` · `home` · `end` · `ctrl`
 
-Drag the arrow pad in a direction and hold to repeat. **Ctrl** modifies the next typed character. Swipe the row outside the arrow pad to reach extra keys. **Levels** stays visible while you scroll and swaps the keys for seven selectors; choose one or tap the pinned button again to cancel. **Keys** lets you name levels, change bindings, and add keys, including literal text.
+Swipe the row outside the arrow pad to reach `alt` just after `ctrl`. The arrow pad shows a larger direction arrow while dragging; hold to repeat. Tap a modifier to apply it to the next key, or double-tap to lock it. Tap a locked modifier to turn it off.
+
+The pinned level picker swaps the row for seven selectors. The six extra levels start empty. In **Keys**, name a level or add, edit, and delete any key. Choose **Combo** to send one modified key (for example Ctrl+Alt+C) or several key presses in order (for example Ctrl+A, then C).
 
 ## Checks
 

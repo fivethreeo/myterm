@@ -186,9 +186,17 @@ private struct ConnectionView: View {
 }
 
 private struct KeyEditor: View {
+    private struct Draft: Identifiable {
+        let id = UUID()
+        let level: Int
+        let slot: Int?
+        let key: KeyBinding
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State var levels: [KeyLevel]
     @State private var selected = 0
+    @State private var draft: Draft?
     let save: ([KeyLevel]) -> Void
 
     var body: some View {
@@ -202,30 +210,28 @@ private struct KeyEditor: View {
                     }
                     TextField("Level name", text: $levels[selected].name)
                 } footer: {
-                    Text("Swipe the key row to reach extra keys. The Levels button stays pinned on the right.")
+                    Text("Swipe for extra keys. Tap a modifier for the next key, or double-tap to lock it.")
                 }
-                ForEach(levels[selected].keys.indices, id: \.self) { slot in
-                    Section("Button \(slot + 1)") {
-                        Picker("Action", selection: $levels[selected].keys[slot].action) {
-                            ForEach(KeyAction.allCases, id: \.self) { action in
-                                Text(action.title).tag(action)
+                Section("Keys") {
+                    if levels[selected].keys.isEmpty { Text("No keys yet").foregroundStyle(.secondary) }
+                    ForEach(levels[selected].keys.indices, id: \.self) { slot in
+                        let key = levels[selected].keys[slot]
+                        Button {
+                            draft = .init(level: selected, slot: slot, key: key)
+                        } label: {
+                            HStack {
+                                Text(key.displayLabel)
+                                Spacer()
+                                Text(key.action.title).foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
                             }
                         }
-                        TextField("Label (optional)", text: $levels[selected].keys[slot].label)
-                        if levels[selected].keys[slot].action == .text {
-                            TextField("Text to send", text: $levels[selected].keys[slot].text)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        }
-                        if levels[selected].keys.count > 7 {
-                            Button("Remove key", role: .destructive) {
-                                levels[selected].keys.remove(at: slot)
-                            }
-                        }
+                        .tint(.primary)
                     }
-                }
-                Button("Add key") {
-                    levels[selected].keys.append(.init(action: .text))
+                    .onDelete { levels[selected].keys.remove(atOffsets: $0) }
+                    Button("Add key", systemImage: "plus") {
+                        draft = .init(level: selected, slot: nil, key: .init(action: .text))
+                    }
                 }
             }
             .navigationTitle("Keys")
@@ -239,6 +245,106 @@ private struct KeyEditor: View {
                     }
                 }
             }
+            .sheet(item: $draft) { draft in
+                KeyBindingEditor(key: draft.key, isNew: draft.slot == nil) { key in
+                    if let slot = draft.slot { levels[draft.level].keys[slot] = key }
+                    else { levels[draft.level].keys.append(key) }
+                } delete: {
+                    if let slot = draft.slot { levels[draft.level].keys.remove(at: slot) }
+                }
+            }
+        }
+    }
+}
+
+private struct KeyBindingEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var key: KeyBinding
+    @State private var strokes: [KeyStroke]
+    let isNew: Bool
+    let save: (KeyBinding) -> Void
+    let delete: () -> Void
+
+    init(key: KeyBinding, isNew: Bool, save: @escaping (KeyBinding) -> Void, delete: @escaping () -> Void) {
+        _key = State(initialValue: key)
+        _strokes = State(initialValue: key.strokes ?? [.init()])
+        self.isNew = isNew
+        self.save = save
+        self.delete = delete
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Label (optional)", text: $key.label)
+                    Picker("Action", selection: $key.action) {
+                        ForEach(KeyAction.allCases, id: \.self) { action in
+                            Text(action.title).tag(action)
+                        }
+                    }
+                    if key.action == .text {
+                        keyTextField("Text to send", text: $key.text)
+                    }
+                }
+                if key.action == .combo {
+                    ForEach(strokes.indices, id: \.self) { index in
+                        Section("Step \(index + 1)") {
+                            Picker("Key", selection: $strokes[index].action) {
+                                ForEach(KeyAction.strokeActions, id: \.self) { action in
+                                    Text(action.title).tag(action)
+                                }
+                            }
+                            if strokes[index].action == .text {
+                                keyTextField("Text or character", text: $strokes[index].text)
+                            }
+                            Toggle("Ctrl", isOn: modifier(.control, step: index))
+                            Toggle("Alt", isOn: modifier(.alt, step: index))
+                            Toggle("Shift", isOn: modifier(.shift, step: index))
+                            if strokes.count > 1 {
+                                Button("Remove step", role: .destructive) { strokes.remove(at: index) }
+                            }
+                        }
+                    }
+                    Button("Add step", systemImage: "plus") { strokes.append(.init()) }
+                }
+                if !isNew {
+                    Button("Delete key", role: .destructive) {
+                        delete()
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle(isNew ? "Add key" : "Edit key")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        key.strokes = key.action == .combo ? strokes : nil
+                        save(key)
+                        dismiss()
+                    }
+                    .disabled(key.action == .text && key.text.isEmpty
+                              || key.action == .combo && strokes.contains { $0.action == .text && $0.text.isEmpty })
+                }
+            }
+        }
+    }
+
+    private func keyTextField(_ title: String, text: Binding<String>) -> some View {
+        TextField(title, text: text)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+    }
+
+    private func modifier(_ flag: KeyModifiers, step: Int) -> Binding<Bool> {
+        Binding {
+            strokes.indices.contains(step) && strokes[step].modifiers.contains(flag)
+        } set: { enabled in
+            guard strokes.indices.contains(step) else { return }
+            if enabled { strokes[step].modifiers.insert(flag) }
+            else { strokes[step].modifiers.remove(flag) }
         }
     }
 }
