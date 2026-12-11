@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 @main
@@ -203,11 +204,24 @@ private struct KeyEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Level", selection: $selected) {
-                        ForEach(levels.indices, id: \.self) { index in
-                            Text("\(index + 1)  \(levels[index].name)").tag(index)
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(levels.indices, id: \.self) { index in
+                                Button {
+                                    selected = index
+                                } label: {
+                                    Text("\(index + 1)")
+                                        .frame(minWidth: 32, minHeight: 34)
+                                        .background(selected == index ? Color.accentColor.opacity(0.18) : .clear,
+                                                    in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Level \(index + 1): \(levels[index].name)")
+                                .accessibilityAddTraits(selected == index ? [.isSelected] : [])
+                            }
                         }
                     }
+                    .accessibilityLabel("Level")
                     TextField("Level name", text: $levels[selected].name)
                 } footer: {
                     Text("Swipe for extra keys. Tap a modifier for the next key, or double-tap to lock it.")
@@ -222,7 +236,7 @@ private struct KeyEditor: View {
                             HStack {
                                 Text(key.displayLabel)
                                 Spacer()
-                                Text(key.action.title).foregroundStyle(.secondary)
+                                Text(key.preview).lineLimit(1).foregroundStyle(.secondary)
                                 Image(systemName: "chevron.right").foregroundStyle(.secondary)
                             }
                         }
@@ -259,15 +273,22 @@ private struct KeyEditor: View {
 
 private struct KeyBindingEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @State var key: KeyBinding
+    @State private var label: String
     @State private var strokes: [KeyStroke]
+    @State private var armed: KeyModifiers = []
     let isNew: Bool
     let save: (KeyBinding) -> Void
     let delete: () -> Void
 
+    private static let specialKeys: [KeyAction] = [
+        .tab, .escape, .enter, .backspace, .left, .down, .up, .right, .home, .end,
+        .pageUp, .pageDown, .insert, .delete,
+        .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12
+    ]
+
     init(key: KeyBinding, isNew: Bool, save: @escaping (KeyBinding) -> Void, delete: @escaping () -> Void) {
-        _key = State(initialValue: key)
-        _strokes = State(initialValue: key.strokes ?? [.init()])
+        _label = State(initialValue: key.label)
+        _strokes = State(initialValue: isNew ? [] : key.keyStrokes)
         self.isNew = isNew
         self.save = save
         self.delete = delete
@@ -277,42 +298,65 @@ private struct KeyBindingEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Label (optional)", text: $key.label)
-                    Picker("Action", selection: $key.action) {
-                        ForEach(KeyAction.allCases, id: \.self) { action in
-                            Text(action.title).tag(action)
+                    KeyCaptureField(record: record)
+                    Text(strokes.isEmpty ? "No keys recorded" : strokes.map(\.displayName).joined(separator: " → "))
+                        .foregroundStyle(strokes.isEmpty ? .secondary : .primary)
+                        .lineLimit(2)
+                        .truncationMode(.head)
+                        .accessibilityLabel("Recorded combo: \(strokes.map(\.displayName).joined(separator: ", "))")
+                    HStack {
+                        modifierButton("Ctrl", flag: .control)
+                        modifierButton("Alt", flag: .alt)
+                        modifierButton("Shift", flag: .shift)
+                    }
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(Self.specialKeys, id: \.self) { action in
+                                Button(action.rawValue) { record(.init(action: action)) }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel(action.title)
+                            }
                         }
                     }
-                    if key.action == .text {
-                        keyTextField("Text to send", text: $key.text)
-                    }
+                } header: {
+                    Text("Record keys")
+                } footer: {
+                    Text("Press keys in order. On the iPhone keyboard, tap a modifier before typing its key. Swipe for more special keys.")
                 }
-                if key.action == .combo {
-                    ForEach(strokes.indices, id: \.self) { index in
-                        Section("Step \(index + 1)") {
-                            Picker("Key", selection: $strokes[index].action) {
-                                ForEach(KeyAction.strokeActions, id: \.self) { action in
-                                    Text(action.title).tag(action)
+                Section {
+                    HStack {
+                        Button("Undo last") { strokes.removeLast() }
+                        Spacer()
+                        Button("Clear", role: .destructive) {
+                            strokes.removeAll()
+                            armed = []
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(strokes.isEmpty)
+                    TextField("Label (optional)", text: $label)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                Section("Special buttons") {
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach([KeyAction.arrows, .control, .alt, .shift], id: \.self) { action in
+                                Button(action == .arrows ? "Arrow pad" : "\(action.title) latch") {
+                                    strokes = [.init(action: action)]
+                                    armed = []
                                 }
-                            }
-                            if strokes[index].action == .text {
-                                keyTextField("Text or character", text: $strokes[index].text)
-                            }
-                            Toggle("Ctrl", isOn: modifier(.control, step: index))
-                            Toggle("Alt", isOn: modifier(.alt, step: index))
-                            Toggle("Shift", isOn: modifier(.shift, step: index))
-                            if strokes.count > 1 {
-                                Button("Remove step", role: .destructive) { strokes.remove(at: index) }
+                                .buttonStyle(.bordered)
                             }
                         }
                     }
-                    Button("Add step", systemImage: "plus") { strokes.append(.init()) }
                 }
                 if !isNew {
                     Button("Delete key", role: .destructive) {
                         delete()
                         dismiss()
                     }
+                    .scrollDismissesKeyboard(.never)
                 }
             }
             .navigationTitle(isNew ? "Add key" : "Edit key")
@@ -321,30 +365,138 @@ private struct KeyBindingEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        key.strokes = key.action == .combo ? strokes : nil
-                        save(key)
+                        save(.recorded(strokes, label: label))
                         dismiss()
                     }
-                    .disabled(key.action == .text && key.text.isEmpty
-                              || key.action == .combo && strokes.contains { $0.action == .text && $0.text.isEmpty })
+                    .disabled(strokes.isEmpty)
                 }
             }
         }
     }
 
-    private func keyTextField(_ title: String, text: Binding<String>) -> some View {
-        TextField(title, text: text)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+    private func record(_ stroke: KeyStroke) {
+        var stroke = stroke
+        stroke.modifiers.formUnion(armed)
+        armed = []
+        if let action = strokes.first?.action, action == .arrows || action.modifier != nil {
+            strokes.removeAll()
+        }
+        strokes.append(stroke)
     }
 
-    private func modifier(_ flag: KeyModifiers, step: Int) -> Binding<Bool> {
-        Binding {
-            strokes.indices.contains(step) && strokes[step].modifiers.contains(flag)
-        } set: { enabled in
-            guard strokes.indices.contains(step) else { return }
-            if enabled { strokes[step].modifiers.insert(flag) }
-            else { strokes[step].modifiers.remove(flag) }
+    private func modifierButton(_ title: String, flag: KeyModifiers) -> some View {
+        Button {
+            if armed.contains(flag) { armed.remove(flag) }
+            else { armed.insert(flag) }
+        } label: {
+            Text(title)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(armed.contains(flag) ? Color.accentColor.opacity(0.18) : .clear,
+                            in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityAddTraits(armed.contains(flag) ? [.isSelected] : [])
+    }
+}
+
+private struct KeyCaptureField: UIViewRepresentable {
+    let record: (KeyStroke) -> Void
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.placeholder = "Tap here and press keys"
+        field.accessibilityLabel = "Record key presses"
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.smartQuotesType = .no
+        field.smartDashesType = .no
+        field.smartInsertDeleteType = .no
+        return field
+    }
+
+    func updateUIView(_ field: Field, context: Context) { field.record = record }
+
+    final class Field: UITextField, UITextFieldDelegate {
+        var record: ((KeyStroke) -> Void)?
+        private var focusedOnce = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, !focusedOnce else { return }
+            focusedOnce = true
+            delegate = self
+            DispatchQueue.main.async { [weak self] in
+                _ = self?.becomeFirstResponder()
+            }
+        }
+
+        func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange,
+                       replacementString string: String) -> Bool {
+            if !string.isEmpty { record?(.init(text: string)) }
+            return false
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            record?(.init(action: .enter))
+            return false
+        }
+
+        override func deleteBackward() { record?(.init(action: .backspace)) }
+
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let unhandled = presses.filter { press in
+                guard let key = press.key, let stroke = Self.stroke(for: key) else { return true }
+                record?(stroke)
+                return false
+            }
+            if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
+        }
+
+        private static func stroke(for key: UIKey) -> KeyStroke? {
+            guard !key.modifierFlags.contains(.command) else { return nil }
+            var modifiers: KeyModifiers = []
+            if key.modifierFlags.contains(.control) { modifiers.insert(.control) }
+            if key.modifierFlags.contains(.alternate) { modifiers.insert(.alt) }
+            if key.modifierFlags.contains(.shift) { modifiers.insert(.shift) }
+            let action: KeyAction
+            switch key.keyCode {
+            case .keyboardReturnOrEnter, .keypadEnter: action = .enter
+            case .keyboardTab: action = .tab
+            case .keyboardEscape: action = .escape
+            case .keyboardDeleteOrBackspace: action = .backspace
+            case .keyboardDeleteForward: action = .delete
+            case .keyboardInsert: action = .insert
+            case .keyboardHome: action = .home
+            case .keyboardEnd: action = .end
+            case .keyboardPageUp: action = .pageUp
+            case .keyboardPageDown: action = .pageDown
+            case .keyboardUpArrow: action = .up
+            case .keyboardDownArrow: action = .down
+            case .keyboardLeftArrow: action = .left
+            case .keyboardRightArrow: action = .right
+            case .keyboardF1: action = .f1
+            case .keyboardF2: action = .f2
+            case .keyboardF3: action = .f3
+            case .keyboardF4: action = .f4
+            case .keyboardF5: action = .f5
+            case .keyboardF6: action = .f6
+            case .keyboardF7: action = .f7
+            case .keyboardF8: action = .f8
+            case .keyboardF9: action = .f9
+            case .keyboardF10: action = .f10
+            case .keyboardF11: action = .f11
+            case .keyboardF12: action = .f12
+            default:
+                guard !modifiers.intersection([.control, .alt]).isEmpty else { return nil }
+                let text = key.charactersIgnoringModifiers
+                guard !text.isEmpty else { return nil }
+                return .init(text: modifiers.contains(.shift) ? text.lowercased() : text, modifiers: modifiers)
+            }
+            return .init(action: action, modifiers: modifiers)
         }
     }
 }

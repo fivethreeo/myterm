@@ -70,10 +70,6 @@ enum KeyAction: String, Codable, CaseIterable {
         default: nil
         }
     }
-
-    static var strokeActions: [Self] {
-        allCases.filter { $0.modifier == nil && $0 != .arrows && $0 != .combo }
-    }
 }
 
 struct KeyBinding: Codable, Equatable {
@@ -84,12 +80,28 @@ struct KeyBinding: Codable, Equatable {
 
     var displayLabel: String {
         if !label.isEmpty { return label.lowercased() }
-        return action == .start ? "Ctrl-A" : action.rawValue.lowercased()
+        if action == .start { return "Ctrl-A" }
+        if action == .combo || action == .text {
+            return keyStrokes.first.map { $0.displayName.lowercased() } ?? action.rawValue.lowercased()
+        }
+        return action.rawValue.lowercased()
     }
+
+    var preview: String { keyStrokes.map(\.displayName).joined(separator: " → ") }
 
     var keyStrokes: [KeyStroke] {
         if action == .combo { return strokes ?? [] }
         return [.init(action: action, text: text)]
+    }
+
+    static func recorded(_ strokes: [KeyStroke], label: String) -> Self {
+        if strokes.count == 1, let stroke = strokes.first, stroke.modifiers.isEmpty {
+            return .init(action: stroke.action, label: label, text: stroke.text)
+        }
+        if strokes == [.init(action: .text, text: "a", modifiers: .control)] {
+            return .init(action: .start, label: label)
+        }
+        return .init(action: .combo, label: label, strokes: strokes)
     }
 }
 
@@ -140,6 +152,12 @@ struct KeyStroke: Codable, Equatable {
     var action: KeyAction = .text
     var text = ""
     var modifiers: KeyModifiers = []
+
+    var displayName: String {
+        let prefix: [(KeyModifiers, String)] = [(.control, "Ctrl"), (.alt, "Alt"), (.shift, "Shift")]
+        let key = action == .text ? (text == " " ? "Space" : text) : action.title
+        return (prefix.compactMap { modifiers.contains($0.0) ? $0.1 : nil } + [key]).joined(separator: "+")
+    }
 
     private static let shifted = Dictionary(uniqueKeysWithValues:
         zip("`1234567890-=[]\\;',./", "~!@#$%^&*()_+{}|:\"<>?"))

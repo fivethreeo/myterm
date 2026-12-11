@@ -12,7 +12,7 @@ The terminal targets 90 columns in portrait on an iPhone SE. Its keyboard shows 
 
 Swipe the row outside the arrow pad to reach `alt` just after `ctrl`. The arrow pad shows a larger direction arrow while dragging; hold to repeat. Tap a modifier to apply it to the next key, or double-tap to lock it. Tap a locked modifier to turn it off.
 
-The pinned level picker swaps the row for seven selectors. The six extra levels start empty. In **Keys**, name a level or add, edit, and delete any key. Choose **Combo** to send one modified key (for example Ctrl+Alt+C) or several key presses in order (for example Ctrl+A, then C).
+The pinned level picker swaps the row for seven selectors. The six extra levels start empty. In **Keys**, name a level or add, edit, and delete any key. The key editor records presses in order. With the iPhone keyboard, tap the editor's **Ctrl**, **Alt**, or **Shift** before typing the next key. With an external keyboard, press the chord directly. For example, record Ctrl+Alt+C as one press, or Ctrl+A then C as two.
 
 The terminal has no top bar. Scroll to the end of the first level for **Customize keys**, **Hide keyboard**, and **Disconnect**. Tap the terminal to show the keyboard again.
 

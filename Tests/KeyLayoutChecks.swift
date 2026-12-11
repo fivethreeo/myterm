@@ -55,6 +55,13 @@ enum KeyLayoutChecks {
         precondition(KeyStroke(action: .text, text: "1", modifiers: [.shift]).encode() == "!")
         precondition(KeyStroke(action: .text, text: "2", modifiers: [.shift, .control]).encode() == "\u{00}")
 
+        let recorded = KeyBinding.recorded([chord, .init(action: .down)], label: "Move")
+        precondition(recorded.preview == "Ctrl+Alt+c → Down arrow")
+        precondition(recorded.displayLabel == "move")
+        precondition(recorded.keyStrokes.map { $0.encode() }.joined() == "\u{1B}\u{03}\u{1B}[B")
+        precondition(KeyBinding.recorded([.init(text: "a", modifiers: .control)], label: "").action == .start)
+        precondition(KeyBinding.recorded([.init(action: .arrows)], label: "").action == .arrows)
+
         levels[6].name = "Custom"
         levels[6].keys.append(.init(action: .text, label: "G", text: "git status"))
         levels[6].keys.append(.init(action: .combo, label: "Tmux", strokes: [
