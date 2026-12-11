@@ -65,9 +65,8 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     private var barState = KeyBarState()
     private var modifiers = ModifierLatch()
     private var offsetBeforePicker: CGFloat = 0
-    private var arrowDirection: ArrowDirection?
+    private var arrowPad = ArrowPad()
     private weak var arrowButton: UIButton?
-    private var arrowRepeat: Task<Void, Never>?
 
     init(attempt: ConnectionAttempt, levels: [KeyLevel], editKeys: @escaping () -> Void,
          finished: @escaping (Error?) -> Void) {
@@ -354,26 +353,14 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     @objc private func dragArrows(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began, .changed, .ended:
+            arrowButton = gesture.view as? UIButton
             let offset = gesture.translation(in: bar)
-            let direction = ArrowDirection.drag(horizontal: Double(offset.x), vertical: Double(offset.y))
-            if direction != arrowDirection {
-                stopArrows()
-                if let direction {
-                    arrowDirection = direction
-                    arrowButton = gesture.view as? UIButton
-                    if let arrowButton { styleArrow(arrowButton, direction: direction) }
-                    sendArrow(direction)
-                    if gesture.state != .ended {
-                        arrowRepeat = Task { [weak self] in
-                            try? await Task.sleep(for: .milliseconds(300))
-                            while !Task.isCancelled {
-                                self?.sendArrow(direction)
-                                try? await Task.sleep(for: .milliseconds(90))
-                            }
-                        }
-                    }
-                }
+            let previous = arrowPad.direction
+            let step = arrowPad.move(horizontal: Double(offset.x), vertical: Double(offset.y))
+            if previous != arrowPad.direction, let arrowButton {
+                styleArrow(arrowButton, direction: arrowPad.direction)
             }
+            if let step { sendArrow(step) }
             if gesture.state == .ended { stopArrows() }
         default: stopArrows()
         }
@@ -393,9 +380,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     }
 
     private func stopArrows() {
-        arrowRepeat?.cancel()
-        arrowRepeat = nil
-        arrowDirection = nil
+        arrowPad = ArrowPad()
         if let arrowButton { styleArrow(arrowButton, direction: nil) }
         arrowButton = nil
     }

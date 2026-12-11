@@ -187,27 +187,46 @@ private struct ConnectionView: View {
 }
 
 private struct KeyEditor: View {
+    private struct EditableKey: Identifiable {
+        let id = UUID()
+        var binding: KeyBinding
+    }
+
+    private struct EditableLevel {
+        var name: String
+        var keys: [EditableKey]
+    }
+
     private struct Draft: Identifiable {
         let id = UUID()
         let level: Int
-        let slot: Int?
+        let keyID: UUID?
         let key: KeyBinding
     }
 
     @Environment(\.dismiss) private var dismiss
-    @State var levels: [KeyLevel]
+    @State private var levels: [EditableLevel]
     @State private var selected = 0
     @State private var draft: Draft?
+    @State private var editMode: EditMode = .inactive
     let save: ([KeyLevel]) -> Void
+
+    init(levels: [KeyLevel], save: @escaping ([KeyLevel]) -> Void) {
+        _levels = State(initialValue: levels.map { level in
+            EditableLevel(name: level.name, keys: level.keys.map { EditableKey(binding: $0) })
+        })
+        self.save = save
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
+            List {
                 Section {
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(levels.indices, id: \.self) { index in
                                 Button {
+                                    editMode = .inactive
                                     selected = index
                                 } label: {
                                     Text("\(index + 1)")
@@ -226,45 +245,71 @@ private struct KeyEditor: View {
                 } footer: {
                     Text("Swipe for extra keys. Tap a modifier for the next key, or double-tap to lock it.")
                 }
-                Section("Keys") {
+                Section {
                     if levels[selected].keys.isEmpty { Text("No keys yet").foregroundStyle(.secondary) }
-                    ForEach(levels[selected].keys.indices, id: \.self) { slot in
-                        let key = levels[selected].keys[slot]
+                    ForEach(levels[selected].keys) { row in
+                        let key = row.binding
                         Button {
-                            draft = .init(level: selected, slot: slot, key: key)
+                            guard !editMode.isEditing else { return }
+                            draft = .init(level: selected, keyID: row.id, key: key)
                         } label: {
                             HStack {
                                 Text(key.displayLabel)
                                 Spacer()
                                 Text(key.preview).lineLimit(1).foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                if !editMode.isEditing {
+                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                }
                             }
                         }
                         .tint(.primary)
                     }
                     .onDelete { levels[selected].keys.remove(atOffsets: $0) }
-                    Button("Add key", systemImage: "plus") {
-                        draft = .init(level: selected, slot: nil, key: .init(action: .text))
+                    .onMove { offsets, destination in
+                        levels[selected].keys.move(fromOffsets: offsets, toOffset: destination)
+                    }
+                    if !editMode.isEditing {
+                        Button("Add key", systemImage: "plus") {
+                            draft = .init(level: selected, keyID: nil, key: .init(action: .text))
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("Keys")
+                        Spacer()
+                        if levels[selected].keys.count > 1 || editMode.isEditing {
+                            Button(editMode.isEditing ? "Finish reordering" : "Reorder") {
+                                withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                            }
+                            .textCase(nil)
+                        }
                     }
                 }
             }
+            .listStyle(.insetGrouped)
+            .environment(\.editMode, $editMode)
             .navigationTitle("Keys")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        save(levels)
+                        save(levels.map { KeyLevel(name: $0.name, keys: $0.keys.map(\.binding)) })
                         dismiss()
                     }
                 }
             }
             .sheet(item: $draft) { draft in
-                KeyBindingEditor(key: draft.key, isNew: draft.slot == nil) { key in
-                    if let slot = draft.slot { levels[draft.level].keys[slot] = key }
-                    else { levels[draft.level].keys.append(key) }
+                KeyBindingEditor(key: draft.key, isNew: draft.keyID == nil) { key in
+                    if let keyID = draft.keyID {
+                        if let index = levels[draft.level].keys.firstIndex(where: { $0.id == keyID }) {
+                            levels[draft.level].keys[index].binding = key
+                        }
+                    } else {
+                        levels[draft.level].keys.append(.init(binding: key))
+                    }
                 } delete: {
-                    if let slot = draft.slot { levels[draft.level].keys.remove(at: slot) }
+                    levels[draft.level].keys.removeAll { $0.id == draft.keyID }
                 }
             }
         }

@@ -299,3 +299,16 @@ enum ArrowDirection: String, CaseIterable {
         return vertical < 0 ? .up : .down
     }
 }
+
+struct ArrowPad {
+    private(set) var direction: ArrowDirection?
+
+    mutating func move(horizontal: Double, vertical: Double) -> ArrowDirection? {
+        if direction != nil {
+            if max(abs(horizontal), abs(vertical)) <= 6 { direction = nil }
+            return nil
+        }
+        direction = ArrowDirection.drag(horizontal: horizontal, vertical: vertical)
+        return direction
+    }
+}
