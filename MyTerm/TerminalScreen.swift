@@ -80,6 +80,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
     private var measuredWidth: CGFloat = 0
     private var measuredScale: CGFloat = 0
     private var task: Task<Void, Never>?
+    private var keySetup: Task<Void, Never>?
     private var barState = KeyBarState()
     private var modifiers = ModifierLatch()
     private var arrowPad = ArrowPad()
@@ -258,6 +259,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
 
     func stop() {
         task?.cancel()
+        keySetup?.cancel()
         comboDismissal?.cancel()
         stopArrows()
         session.stop()
@@ -352,6 +354,9 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
                 self?.terminal.resignFirstResponder()
                 self?.editKeys()
             }
+            appendSessionControl("key", label: "Set up SSH key") { [weak self] in
+                self?.confirmKeySetup()
+            }
             appendSessionControl("keyboard.chevron.compact.down", label: "Hide keyboard") { [weak self] in
                 self?.terminal.resignFirstResponder()
             }
@@ -370,6 +375,67 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         keyScroll.layoutIfNeeded()
         let maximum = max(0, keyScroll.contentSize.width - keyScroll.bounds.width)
         keyScroll.setContentOffset(CGPoint(x: min(maximum, max(0, offset)), y: 0), animated: false)
+    }
+
+    private func confirmKeySetup() {
+        guard keySetup == nil, presentedViewController == nil else { return }
+        terminal.resignFirstResponder()
+        let alert = UIAlertController(
+            title: "Set up SSH key?",
+            message: "If you don’t already have a saved key for this account, MyTerm will generate an Ed25519 key on this server, remove its temporary files, and save it in this iPhone’s Keychain.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.focusTerminal() })
+        alert.addAction(UIAlertAction(title: "Continue", style: .default) { [weak self] _ in
+            self?.prepareSavedKey()
+        })
+        present(alert, animated: true)
+    }
+
+    private func prepareSavedKey() {
+        keySetup = Task { [weak self] in
+            guard let self else { return }
+            defer { keySetup = nil }
+            do {
+                let publicKey = try await session.prepareSavedKey(for: attempt.endpoint)
+                guard !Task.isCancelled else { return }
+                let alert = UIAlertController(
+                    title: "Authorize saved key?",
+                    message: "The private key is saved on this iPhone. Add its public key to ~/.ssh/authorized_keys for \(attempt.endpoint.username) on \(attempt.endpoint.address)?",
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "Not now", style: .cancel) { [weak self] _ in self?.focusTerminal() })
+                alert.addAction(UIAlertAction(title: "Authorize", style: .default) { [weak self] _ in
+                    self?.authorizeSavedKey(publicKey)
+                })
+                present(alert, animated: true)
+            } catch {
+                guard !Task.isCancelled else { return }
+                showKeySetupResult("SSH key not saved", message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func authorizeSavedKey(_ publicKey: Data) {
+        keySetup = Task { [weak self] in
+            guard let self else { return }
+            defer { keySetup = nil }
+            do {
+                let installed = try await session.authorizeSavedKey(publicKey)
+                guard !Task.isCancelled else { return }
+                showKeySetupResult(installed ? "SSH key authorized" : "SSH key already listed",
+                                   message: "Choose Saved key when reconnecting as this user.")
+            } catch {
+                guard !Task.isCancelled else { return }
+                showKeySetupResult("Authorization not confirmed", message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func showKeySetupResult(_ title: String, message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in self?.focusTerminal() })
+        present(alert, animated: true)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,

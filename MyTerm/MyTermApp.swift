@@ -10,20 +10,23 @@ struct MyTermApp: App {
 }
 
 private struct ConnectionView: View {
-    private enum Auth: String, CaseIterable {
+    private enum Auth: String {
         case password = "Password"
         case key = "Private key"
+        case savedKey = "Saved key"
     }
 
     private enum Notice: Identifiable {
         case trust(ConnectionAttempt, String)
         case forget(Endpoint)
+        case forgetSavedKey(Endpoint)
         case error(String)
 
         var id: String {
             switch self {
             case .trust: "trust"
             case .forget: "forget"
+            case .forgetSavedKey: "forgetSavedKey"
             case .error: "error"
             }
         }
@@ -38,6 +41,7 @@ private struct ConnectionView: View {
     @State private var password = ""
     @State private var passphrase = ""
     @State private var key: (name: String, contents: String)?
+    @State private var savedKeyAvailable = false
     @State private var attempt: ConnectionAttempt?
     @State private var notice: Notice?
     @State private var showImporter = false
@@ -92,6 +96,18 @@ private struct ConnectionView: View {
                           UserDefaults.standard.removeObject(forKey: endpoint.pinKey)
                       },
                       secondaryButton: .cancel())
+            case .forgetSavedKey(let endpoint):
+                Alert(title: Text("Forget saved SSH key?"),
+                      message: Text("This removes the private key from this iPhone. It does not remove the public key from the server."),
+                      primaryButton: .destructive(Text("Forget")) {
+                          do {
+                              try SavedSSHKey.remove(for: endpoint)
+                              refreshSavedKey(for: endpoint)
+                          } catch {
+                              notice = .error(error.localizedDescription)
+                          }
+                      },
+                      secondaryButton: .cancel())
             case .error(let message):
                 Alert(title: Text("SSH"), message: Text(message))
             }
@@ -116,15 +132,19 @@ private struct ConnectionView: View {
                 }
                 Section("Authentication") {
                     Picker("Method", selection: $auth) {
-                        ForEach(Auth.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        Text(Auth.password.rawValue).tag(Auth.password)
+                        Text(Auth.key.rawValue).tag(Auth.key)
+                        if savedKeyAvailable { Text(Auth.savedKey.rawValue).tag(Auth.savedKey) }
                     }
                     .pickerStyle(.segmented)
                     if auth == .password {
                         SecureField("Password", text: $password)
                             .textContentType(.password)
-                    } else {
+                    } else if auth == .key {
                         Button(key?.name ?? "Choose OpenSSH Ed25519 key…") { showImporter = true }
                         SecureField("Passphrase (if encrypted)", text: $passphrase)
+                    } else if let endpoint {
+                        Button("Forget saved SSH key", role: .destructive) { notice = .forgetSavedKey(endpoint) }
                     }
                 }
                 Section {
@@ -138,6 +158,7 @@ private struct ConnectionView: View {
             }
             .navigationTitle("SSH")
             .toolbar { Button("Keys") { showKeyEditor = true } }
+            .onChange(of: endpoint, initial: true) { _, endpoint in refreshSavedKey(for: endpoint) }
         }
     }
 
@@ -149,9 +170,25 @@ private struct ConnectionView: View {
         case .key:
             guard let key else { return }
             credential = .privateKey(key.contents, passphrase: passphrase)
+        case .savedKey:
+            do {
+                guard let data = try SavedSSHKey.load(for: endpoint) else {
+                    refreshSavedKey(for: endpoint)
+                    return
+                }
+                credential = .savedKey(data)
+            } catch {
+                notice = .error(error.localizedDescription)
+                return
+            }
         }
         attempt = .init(endpoint: endpoint, credential: credential,
                         fingerprint: UserDefaults.standard.string(forKey: endpoint.pinKey))
+    }
+
+    private func refreshSavedKey(for endpoint: Endpoint?) {
+        savedKeyAvailable = endpoint.flatMap { try? SavedSSHKey.load(for: $0) } != nil
+        if !savedKeyAvailable && auth == .savedKey { auth = .password }
     }
 
     private func finish(_ attempt: ConnectionAttempt, error: Error?) {

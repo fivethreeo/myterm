@@ -4,7 +4,9 @@ A native iPhone SSH terminal. Open `MyTerm.xcodeproj` in Xcode 26 or newer, sele
 
 For sideloading without Xcode, open **Actions → Build iOS sideload app** on GitHub and download the `myterm-ios-sidestore-ipa` artifact from a successful run. Unzip it and open `MyTerm.ipa` in SideStore or AltStore. The IPA is unsigned; the sideloading tool signs it for your device.
 
-Enter the host, username, and port, then use a password or import an OpenSSH Ed25519 **private** key from Files. Passphrase-protected keys are supported. Verify the server's SHA-256 host fingerprint on first connection. If a subsequent key differs, MyTerm blocks the connection; only use **Forget trusted host key** after confirming a legitimate rotation. MyTerm does not save passwords, passphrases, or imported private keys to disk.
+Enter the host, username, and port, then use a password or import an OpenSSH Ed25519 **private** key from Files. Passphrase-protected keys are supported. Verify the server's SHA-256 host fingerprint on first connection. If a subsequent key differs, MyTerm blocks the connection; only use **Forget trusted host key** after confirming a legitimate rotation. MyTerm does not save passwords, passphrases, or keys imported from Files.
+
+While connected to a trusted server, scroll to the session controls and tap **Set up SSH key**. MyTerm runs `ssh-keygen` through the authenticated SSH connection, removes the temporary files on the server, and saves the private key in this iPhone’s Keychain for this host, port, and user. Only if you tap **Authorize** will it add the public key to the remote account’s `~/.ssh/authorized_keys`. Leave the original login method available until you verify that **Saved key** works on reconnect. Forgetting the saved key removes only the iPhone copy.
 
 The terminal targets 90 columns in portrait on an iPhone SE. Its keyboard shows eight keys in a horizontally scrollable row. The first level starts with:
 
@@ -24,7 +26,7 @@ Enable **Return to first level after tap** on a key or combo to switch back to l
 
 Tap **tmux** in the recorder to add a prefix step to a combo. Set the prefix in **Keys → tmux** (default `C-b`). Changing it updates all saved tmux steps without re-recording; literal chords such as Ctrl+B stay unchanged.
 
-The terminal has no top bar. Scroll to the end of level 1 for **Customize keys**, **Hide keyboard**, and **Disconnect**. If level 1 has no keys, these controls are also available on the first level that has keys. Tap the terminal to show the keyboard again.
+The terminal has no top bar. Scroll to the end of level 1 for **Customize keys**, **Set up SSH key**, **Hide keyboard**, and **Disconnect**. If level 1 has no keys, these controls are also available on the first level that has keys. Tap the terminal to show the keyboard again.
 
 Double-tap the arrow pad to make swipes on the terminal send arrow keys instead of scrolling. Each step gives a light haptic tick, and the pad turns yellow while locked. Double-tap the pad again to restore normal scrolling.
 

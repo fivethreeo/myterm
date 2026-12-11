@@ -3,6 +3,7 @@ import Crypto
 import Foundation
 import NIOCore
 import NIOSSH
+import Security
 
 struct Endpoint: Hashable {
     let host: String
@@ -16,6 +17,7 @@ struct Endpoint: Hashable {
 enum Credential: Sendable {
     case password(String)
     case privateKey(String, passphrase: String)
+    case savedKey(Data)
 
     func authentication(username: String) throws -> @Sendable () -> SSHAuthenticationMethod {
         switch self {
@@ -29,6 +31,9 @@ enum Credential: Sendable {
             }
             let identity = try Curve25519.Signing.PrivateKey(sshEd25519: key, decryptionKey: decryptionKey)
             return { .ed25519(username: username, privateKey: identity) }
+        case .savedKey(let raw):
+            let identity = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
+            return { .ed25519(username: username, privateKey: identity) }
         }
     }
 }
@@ -38,6 +43,10 @@ enum SessionError: LocalizedError {
     case changedHost(expected: String, received: String)
     case invalidHostKey
     case unsupportedKey
+    case keychain
+    case keySetupDisconnected
+    case remoteKeyGeneration
+    case remoteKeyAuthorization
 
     var errorDescription: String? {
         switch self {
@@ -46,7 +55,41 @@ enum SessionError: LocalizedError {
             "The saved host key does not match. No credentials were sent.\n\nSaved: \(expected)\nReceived: \(received)"
         case .invalidHostKey: "The server did not present a valid SSH host key."
         case .unsupportedKey: "Import an OpenSSH Ed25519 private key."
+        case .keychain: "MyTerm could not access the saved key in the iPhone Keychain."
+        case .keySetupDisconnected: "Connect to the server before setting up an SSH key."
+        case .remoteKeyGeneration: "The server did not return a valid Ed25519 key. Check that ssh-keygen and SSH command execution are available."
+        case .remoteKeyAuthorization: "MyTerm could not confirm an update to ~/.ssh/authorized_keys. The private key is still saved in Keychain."
         }
+    }
+}
+
+enum SavedSSHKey {
+    private static func query(_ endpoint: Endpoint) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "io.github.fivethreeo.myterm.ssh-key",
+         kSecAttrAccount as String: "\(endpoint.username)\n\(endpoint.address.lowercased())"]
+    }
+
+    static func load(for endpoint: Endpoint) throws -> Data? {
+        var attributes = query(endpoint)
+        attributes[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let key = result as? Data else { throw SessionError.keychain }
+        return key
+    }
+
+    static func save(_ key: Data, for endpoint: Endpoint) throws {
+        var attributes = query(endpoint)
+        attributes[kSecValueData as String] = key
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw SessionError.keychain }
+    }
+
+    static func remove(for endpoint: Endpoint) throws {
+        let status = SecItemDelete(query(endpoint) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw SessionError.keychain }
     }
 }
 
@@ -106,6 +149,68 @@ final class SSHSession {
         guard newSize.cols > 0, newSize.rows > 0, newSize != size else { return }
         size = newSize
         if writable { input.continuation.yield(.resize(newSize)) }
+    }
+
+    func prepareSavedKey(for endpoint: Endpoint) async throws -> Data {
+        guard let client, writable else { throw SessionError.keySetupDisconnected }
+        if let key = try SavedSSHKey.load(for: endpoint) {
+            return try Curve25519.Signing.PrivateKey(rawRepresentation: key).publicKey.rawRepresentation
+        }
+        let identity: Curve25519.Signing.PrivateKey
+        do {
+            let result = try await Self.runKeyCommand(RemoteKeyCommands.generate, on: client, limit: 8192)
+            let key = result.trimmingCharacters(in: .newlines)
+            guard key.hasPrefix("-----BEGIN OPENSSH PRIVATE KEY-----\n"),
+                  key.hasSuffix("\n-----END OPENSSH PRIVATE KEY-----"),
+                  try SSHKeyDetection.detectPrivateKeyType(from: key) == .ed25519 else {
+                throw SessionError.remoteKeyGeneration
+            }
+            identity = try Curve25519.Signing.PrivateKey(sshEd25519: key, decryptionKey: nil)
+        } catch {
+            try Task.checkCancellation()
+            throw SessionError.remoteKeyGeneration
+        }
+        try Task.checkCancellation()
+        try SavedSSHKey.save(identity.rawRepresentation, for: endpoint)
+        return identity.publicKey.rawRepresentation
+    }
+
+    func authorizeSavedKey(_ publicKey: Data) async throws -> Bool {
+        guard let client, writable else { throw SessionError.keySetupDisconnected }
+        do {
+            switch try await Self.runKeyCommand(RemoteKeyCommands.authorize(ed25519PublicKey: publicKey),
+                                                on: client, limit: 1024) {
+            case "installed\n": return true
+            case "present\n": return false
+            default: throw SessionError.remoteKeyAuthorization
+            }
+        } catch {
+            try Task.checkCancellation()
+            throw SessionError.remoteKeyAuthorization
+        }
+    }
+
+    private static func runKeyCommand(_ command: String, on client: SSHClient, limit: Int) async throws -> String {
+        var output = ByteBuffer()
+        var received = 0
+        var completed = false
+        do {
+            try await client.withExec(command) { inbound, _ in
+                for try await event in inbound {
+                    switch event {
+                    case .stdout(let buffer), .stderr(let buffer):
+                        received += buffer.readableBytes
+                        guard received <= limit else { throw SessionError.remoteKeyGeneration }
+                    }
+                    if case .stdout(let buffer) = event { output.writeImmutableBuffer(buffer) }
+                }
+                completed = true
+            }
+        } catch ChannelError.alreadyClosed where completed {
+            // The server can close the exec channel before Citadel's cleanup runs.
+        }
+        try Task.checkCancellation()
+        return String(buffer: output)
     }
 
     func stop() {
