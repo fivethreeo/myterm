@@ -1,8 +1,14 @@
 # MyTerm
 
-A native iPhone SSH terminal. Open `MyTerm.xcodeproj` in Xcode 26 or newer, select the **MyTerm** scheme, and run on an iOS 17+ simulator or iPhone. For a physical device, choose your development team under **Signing & Capabilities** and set a unique bundle identifier.
+A compact native SSH terminal for iPhone, designed for small screens. MyTerm runs on iOS 17 or newer.
 
-For sideloading without Xcode, open **Actions → Build iOS sideload app** on GitHub and download the `myterm-ios-sidestore-ipa` artifact from a successful run. Unzip it and open `MyTerm.ipa` in SideStore or AltStore. The IPA is unsigned; the sideloading tool signs it for your device.
+- **SSH:** Passwords, OpenSSH Ed25519 keys, host fingerprint verification, and saved host profiles. Reuse a saved key across several hosts or select a different key for each.
+- **Small screens:** Targets 90 columns in portrait on an iPhone SE. Eight key slots share a single scrollable accessory row; the level chooser and combo preview overlay the terminal rather than resizing it.
+- **Shortcuts:** Record and name key combos, add literal text, reorder keys and levels, and use built-in tmux and Vim presets.
+
+**Install:** Download an unsigned IPA from [GitHub Actions](https://github.com/fivethreeo/myterm/actions/workflows/build-ios.yml), then follow the [SideStore guide](docs/sidestore.md). It also covers publishing a source and serving it with Python.
+
+## Connecting and managing keys
 
 Enter the host, username, and port, then use a password or import an OpenSSH Ed25519 **private** key from Files. Tap **Save host** to keep a named profile. Each profile can select a different saved key or reuse the same one. Importing a key is temporary unless you tap **Save imported key to Keychain**; passphrase-protected keys are supported. MyTerm does not save passwords or passphrases. Verify the server's SHA-256 host fingerprint on first connection. If a subsequent key differs, MyTerm blocks the connection; only use **Forget trusted host key** after confirming a legitimate rotation.
 
@@ -12,13 +18,23 @@ When generating a key, leave the passphrase fields blank for Keychain protection
 
 Use **Export public key** in the connection form for a selected saved key, or in the terminal for the connection key. It opens the iOS share sheet with only the OpenSSH public key, never the private key or passphrase.
 
-The terminal targets 90 columns in portrait on an iPhone SE. Its keyboard shows eight keys in a horizontally scrollable row. The first level starts with:
+## Small screens and the key bar
+
+The first level starts with:
 
 `Ctrl-A` · `:` · `tab` · `drag arrows` · `home` · `end` · `ctrl` · `alt`
 
 Swipe sideways on the row outside the arrow pad to reach more keys. Drag the arrow pad out from center for one step. Hold in that direction for one step every quarter second after a half-second pause, or return to center or lift your finger for another immediate step. Tap a modifier to apply it to the next key, or double-tap to lock it. Tap a locked modifier to turn it off.
 
-Swipe up on the key row outside the arrow pad to open the left-aligned level chooser above it. The chooser overlays the terminal without resizing it and lists only levels with keys. Tap a level to switch, or tap outside the chooser on the terminal to dismiss it. In **Keys**, name a level or add, edit, and delete any key. Use **Button name (optional)** to give a key or combo a custom label. The key editor records presses in order. With the iPhone keyboard, tap the editor's **Ctrl**, **Alt**, or **Shift** before typing the next key. With an external keyboard, press the chord directly. For example, record Ctrl+Alt+C as one press, or Ctrl+A then C as two.
+Swipe up on the key row outside the arrow pad to open the left-aligned level chooser above it. The chooser lists only levels with keys. Tap a level to switch, or tap outside the chooser on the terminal to dismiss it.
+
+The terminal has no top bar. Scroll to the end of level 1 for session controls, including **Customize keys**, **Generate SSH key**, **Add public key**, **Export public key**, **Hide keyboard**, and **Disconnect**. If level 1 has no keys, these controls are also available on the first level that has keys. Tap the terminal to show the keyboard again.
+
+Double-tap the arrow pad to make swipes on the terminal send arrow keys instead of scrolling. Each step gives a light haptic tick, and the pad turns yellow while locked. Double-tap the pad again to restore normal scrolling.
+
+## Recording shortcuts
+
+In **Keys**, name a level or add, edit, and delete any key. Use **Button name (optional)** to label a key or combo. The editor records presses in order. With the iPhone keyboard, tap **Ctrl**, **Alt**, or **Shift** before typing the next key. With an external keyboard, press the chord directly. Record Ctrl+Alt+C as one press, or Ctrl+A then C as two.
 
 Use **Clear combo** to re-record just the button you are editing, without deleting it. To change the order, tap **Reorder** for keys or **Reorder levels** for levels, drag the handles, then tap **Done** to save.
 
@@ -28,30 +44,33 @@ When you tap a combo, its sequence appears in the upper-left corner of the termi
 
 Enable **Return to first level after tap** on a key or combo to switch back to level 1 after sending it, even if level 1 has no keys. The option is off by default.
 
-**Windows** starts with named shortcuts for next, previous, last, list, and new tmux windows. **Buffers** starts with next, previous, first, last, and list for Vim buffers. Each button sends its prefix, a colon command, and Return. MyTerm waits briefly after opening the tmux command prompt before sending the command. The other four levels start empty.
+## tmux windows and Vim buffers
 
-Tap **tmux** or **vim** in the recorder to add a prefix step to a combo. In **Keys → Prefixes**, record one key or chord to change either prefix. The defaults are `C-b` for tmux and `Esc` for Vim. Changes apply to saved prefix steps without re-recording; literal chords stay unchanged.
+| Level | Preset buttons | Example |
+| --- | --- | --- |
+| **Windows** | `next`, `prev`, `last`, `list`, `new` | tmux prefix → `:next` → Return |
+| **Buffers** | `next`, `prev`, `first`, `last`, `list` | Vim prefix → `:bnext` → Return |
 
-The terminal has no top bar. Scroll to the end of level 1 for session controls, including **Customize keys**, **Generate SSH key**, **Add public key**, **Export public key**, **Hide keyboard**, and **Disconnect**. If level 1 has no keys, these controls are also available on the first level that has keys. Tap the terminal to show the keyboard again.
+There are four additional empty levels. Tap **tmux** or **vim** in the recorder to add a prefix step to any combo. In **Keys → Prefixes**, record one key or chord to change either prefix. The defaults are `C-b` for tmux and `Esc` for Vim. If your tmux uses `C-a`, record Ctrl+A as its prefix. Saved prefix steps use the current setting; literal Ctrl+A or Ctrl+B strokes don't change.
 
-Double-tap the arrow pad to make swipes on the terminal send arrow keys instead of scrolling. Each step gives a light haptic tick, and the pad turns yellow while locked. Double-tap the pad again to restore normal scrolling.
+For tmux, MyTerm sends the prefix and `:`, waits briefly for the command prompt, then sends the command and Return. Use the **tmux** step, not a literal prefix chord, to get that pause. In Vim, the default `Esc` returns to Normal mode before sending the colon command.
+
+## Building
+
+Open `MyTerm.xcodeproj` in Xcode 26 or newer and run the **MyTerm** scheme on an iOS 17+ simulator. For a signed device build, select your development team under **Signing & Capabilities** and set a unique bundle identifier if needed. The standalone source tools expect the stock bundle identifier from the unsigned build.
+
+To package an unsigned IPA on macOS, or learn how to install an Actions artifact and host a source, see [Building an IPA and using SideStore](docs/sidestore.md).
 
 ## Checks
 
 ```sh
 swiftc MyTerm/KeyLayout.swift Tests/KeyLayoutChecks.swift -o /tmp/myterm-key-checks
 /tmp/myterm-key-checks
-xcodebuild -project MyTerm.xcodeproj -scheme MyTerm -destination 'generic/platform=iOS Simulator' -skipPackagePluginValidation build
+swiftc MyTerm/RemoteKeyCommands.swift Tests/RemoteKeyChecks.swift -o /tmp/myterm-remote-key-checks
+/tmp/myterm-remote-key-checks
+swiftc MyTerm/SSHKeyProtection.swift Tests/SSHKeyProtectionChecks.swift -o /tmp/myterm-key-protection-checks
+/tmp/myterm-key-protection-checks
+python3 -m unittest discover -s Tests -p 'test_*.py'
 ```
 
 On an iPhone SE simulator, enable the software keyboard and run `stty size` in an SSH shell to check for 90 columns. Hide and show the keyboard to verify that the row count updates. Swipe up to open the chooser and check that the terminal grid does not move, empty levels are omitted, and the arrow pad still sends arrows. Check a level switch and one connection with each authentication method.
-
-## Publishing to the Webeasy source
-
-After downloading a new IPA from GitHub Actions, add or update MyTerm in the existing local Webeasy source:
-
-```sh
-python3 scripts/publish_to_webeasy.py --store-dir ../webeasy/dev-host/public/store --ipa /path/to/MyTerm.ipa
-```
-
-The script preserves the other apps and publishes the versioned IPA and icon before updating `source.json`. Reapply the MyTerm entry after a Webeasy publish that regenerates the catalog.

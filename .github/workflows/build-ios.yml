@@ -26,21 +26,10 @@ jobs:
         run: |
           swiftc MyTerm/SSHKeyProtection.swift Tests/SSHKeyProtectionChecks.swift -o "$RUNNER_TEMP/myterm-key-protection-checks"
           "$RUNNER_TEMP/myterm-key-protection-checks"
-      - name: Test Webeasy source publishing
-        run: python3 -m unittest -v Tests/test_publish_to_webeasy.py
-      - name: Build unsigned iPhone app
-        run: >-
-          xcodebuild -project MyTerm.xcodeproj -scheme MyTerm
-          -destination 'generic/platform=iOS' -sdk iphoneos -configuration Release
-          -derivedDataPath build -skipPackagePluginValidation
-          CODE_SIGNING_ALLOWED=NO "CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER" build
-      - name: Package unsigned IPA for SideStore or AltStore
-        run: |
-          mkdir -p build/ipa/Payload
-          ditto build/Build/Products/Release-iphoneos/MyTerm.app build/ipa/Payload/MyTerm.app
-          cd build/ipa
-          zip -qry ../MyTerm.ipa Payload
-          unzip -tq ../MyTerm.ipa
+      - name: Test source publishing and hosting
+        run: python3 -m unittest discover -s Tests -p 'test_*.py' -v
+      - name: Build unsigned IPA for SideStore or AltStore
+        run: sh scripts/build_ipa.sh "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v4
         with:
           name: myterm-ios-sidestore-ipa

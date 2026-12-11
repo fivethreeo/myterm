@@ -31,13 +31,7 @@ def atomic_write(path, data):
             temporary.unlink(missing_ok=True)
 
 
-def publish(store, ipa):
-    source_path = store / "source.json"
-    original = source_path.read_bytes()
-    source = json.loads(original)
-    if source.get("identifier") != "no.webeasy.store":
-        raise ValueError("This is not a Webeasy source.")
-    source_url = source["sourceURL"]
+def source_base_url(source_url):
     url = urlsplit(source_url)
     is_local = False
     if url.scheme == "http" and url.hostname:
@@ -48,8 +42,13 @@ def publish(store, ipa):
     if ((url.scheme != "https" and not is_local) or not url.hostname or url.username
             or url.password or url.query or url.fragment or not url.path.endswith("/source.json")):
         raise ValueError("Expected an HTTPS or local development source URL.")
-    base_url = source_url.removesuffix("/source.json")
+    return source_url.removesuffix("/source.json")
 
+
+def publish_app(store, ipa, source, original):
+    source_path = store / "source.json"
+    source_url = source["sourceURL"]
+    base_url = source_base_url(source_url)
     ipa_bytes = ipa.read_bytes()
     with zipfile.ZipFile(ipa) as archive:
         info = plistlib.loads(archive.read("Payload/MyTerm.app/Info.plist"))
@@ -88,8 +87,6 @@ def publish(store, ipa):
     }
 
     apps = source["apps"]
-    if not any(item["bundleIdentifier"] == "no.webeasy.app" for item in apps):
-        raise ValueError("The source does not contain Webeasy.")
     for index, item in enumerate(apps):
         if item["bundleIdentifier"] == BUNDLE_ID:
             if item.get("versions") and item["versions"][0].get("downloadURL") == app["versions"][0]["downloadURL"]:
@@ -106,10 +103,27 @@ def publish(store, ipa):
     if not destination.exists():
         atomic_write(destination, ipa_bytes)
     atomic_write(store / icon_name, icon_bytes)
-    if source_path.read_bytes() != original:
+    if read_existing_source(source_path) != original:
         raise ValueError("The source changed during publication. Run again to merge the newer source.")
     atomic_write(source_path, (json.dumps(source, indent=2) + "\n").encode())
     return source_url
+
+
+def read_existing_source(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def publish(store, ipa):
+    original = (store / "source.json").read_bytes()
+    source = json.loads(original)
+    if source.get("identifier") != "no.webeasy.store":
+        raise ValueError("This is not a Webeasy source.")
+    if not any(item["bundleIdentifier"] == "no.webeasy.app" for item in source["apps"]):
+        raise ValueError("The source does not contain Webeasy.")
+    return publish_app(store, ipa, source, original)
 
 
 if __name__ == "__main__":
