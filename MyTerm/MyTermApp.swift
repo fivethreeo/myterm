@@ -61,7 +61,7 @@ private struct ConnectionView: View {
         Group {
             if let attempt {
                 TerminalScreen(attempt: attempt, levels: KeyLevel.decode(savedLevels),
-                               tmuxPrefix: TmuxPrefix.parse(tmuxPrefix) ?? TmuxPrefix.defaultStroke,
+                               tmuxPrefix: TmuxPrefix.restore(tmuxPrefix),
                                editKeys: { showKeyEditor = true },
                                finished: { finish(attempt, error: $0) })
                     .id(attempt.id)
@@ -72,9 +72,9 @@ private struct ConnectionView: View {
             }
         }
         .sheet(isPresented: $showKeyEditor) {
-            KeyEditor(levels: KeyLevel.decode(savedLevels), tmuxPrefix: tmuxPrefix) { levels, prefix in
+            KeyEditor(levels: KeyLevel.decode(savedLevels), tmuxPrefix: TmuxPrefix.restore(tmuxPrefix)) { levels, prefix in
                 if let data = try? JSONEncoder().encode(levels) { savedLevels = data }
-                tmuxPrefix = prefix
+                if let data = try? JSONEncoder().encode(prefix) { tmuxPrefix = String(decoding: data, as: UTF8.self) }
             }
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], onCompletion: importKey)
@@ -247,14 +247,15 @@ private struct KeyEditor: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var levels: [EditableLevel]
-    @State private var tmuxPrefix: String
+    @State private var tmuxPrefix: KeyStroke
+    @State private var editingTmuxPrefix = false
     @State private var selected = 0
     @State private var draft: Draft?
     @State private var editMode: EditMode = .inactive
     @State private var reorderingLevels = false
-    let save: ([KeyLevel], String) -> Void
+    let save: ([KeyLevel], KeyStroke) -> Void
 
-    init(levels: [KeyLevel], tmuxPrefix: String, save: @escaping ([KeyLevel], String) -> Void) {
+    init(levels: [KeyLevel], tmuxPrefix: KeyStroke, save: @escaping ([KeyLevel], KeyStroke) -> Void) {
         _levels = State(initialValue: levels.map { level in
             EditableLevel(name: level.name, keys: level.keys.map { EditableKey(binding: $0) })
         })
@@ -271,15 +272,16 @@ private struct KeyEditor: View {
                     levelPickerSection
                     keysSection
                     Section {
-                        TextField("tmux prefix", text: $tmuxPrefix)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                        Button {
+                            editingTmuxPrefix = true
+                        } label: {
+                            LabeledContent("tmux prefix", value: tmuxPrefix.displayName)
+                        }
+                        .disabled(editMode.isEditing)
                     } header: {
                         Text("tmux")
                     } footer: {
-                        Text(TmuxPrefix.parse(tmuxPrefix) == nil
-                             ? "Enter one tmux key, such as C-b, C-Space, or F12."
-                             : "All tmux steps use this prefix. The default is C-b.")
+                        Text("All tmux steps use this prefix. The default is C-b.")
                     }
                 }
             }
@@ -291,11 +293,9 @@ private struct KeyEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        save(levels.map { KeyLevel(name: $0.name, keys: $0.keys.map(\.binding)) },
-                             tmuxPrefix.trimmingCharacters(in: .whitespacesAndNewlines))
+                        save(levels.map { KeyLevel(name: $0.name, keys: $0.keys.map(\.binding)) }, tmuxPrefix)
                         dismiss()
                     }
-                    .disabled(TmuxPrefix.parse(tmuxPrefix) == nil)
                 }
             }
             .sheet(item: $draft) { draft in
@@ -310,6 +310,9 @@ private struct KeyEditor: View {
                 } delete: {
                     levels[draft.level].keys.removeAll { $0.id == draft.keyID }
                 }
+            }
+            .sheet(isPresented: $editingTmuxPrefix) {
+                KeyBindingEditor(prefix: tmuxPrefix) { tmuxPrefix = $0 }
             }
         }
     }
@@ -411,6 +414,18 @@ private struct KeyEditor: View {
 }
 
 private struct KeyBindingEditor: View {
+    private enum Purpose {
+        case binding(isNew: Bool, save: (KeyBinding) -> Void, delete: () -> Void)
+        case tmuxPrefix(save: (KeyStroke) -> Void)
+
+        var title: String {
+            switch self {
+            case .binding(let isNew, _, _): isNew ? "Add key" : "Edit key"
+            case .tmuxPrefix: "tmux prefix"
+            }
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var label: String
     @State private var strokes: [KeyStroke]
@@ -418,9 +433,7 @@ private struct KeyBindingEditor: View {
     @State private var armed: KeyModifiers = []
     @State private var isTypingText = false
     @State private var typedText = ""
-    let isNew: Bool
-    let save: (KeyBinding) -> Void
-    let delete: () -> Void
+    private let purpose: Purpose
 
     private static let specialKeys: [KeyAction] = [
         .tab, .escape, .enter, .backspace, .left, .down, .up, .right, .home, .end,
@@ -432,9 +445,19 @@ private struct KeyBindingEditor: View {
         _label = State(initialValue: key.label)
         _strokes = State(initialValue: isNew ? [] : key.keyStrokes)
         _returnToFirstLevel = State(initialValue: key.returnToFirstLevel == true)
-        self.isNew = isNew
-        self.save = save
-        self.delete = delete
+        purpose = .binding(isNew: isNew, save: save, delete: delete)
+    }
+
+    init(prefix: KeyStroke, save: @escaping (KeyStroke) -> Void) {
+        _label = State(initialValue: "")
+        _strokes = State(initialValue: [prefix])
+        _returnToFirstLevel = State(initialValue: false)
+        purpose = .tmuxPrefix(save: save)
+    }
+
+    private var isTmuxPrefix: Bool {
+        if case .tmuxPrefix = purpose { return true }
+        return false
     }
 
     private var canReturnToFirstLevel: Bool {
@@ -455,7 +478,7 @@ private struct KeyBindingEditor: View {
                                 .accessibilityLabel("Add typed text")
                             Button("Cancel typing", systemImage: "xmark.circle", action: closeTextEntry)
                                 .labelStyle(.iconOnly)
-                        } else {
+                        } else if !isTmuxPrefix {
                             Button("Type text") { isTypingText = true }
                                 .fixedSize()
                         }
@@ -465,12 +488,12 @@ private struct KeyBindingEditor: View {
                         .foregroundStyle(strokes.isEmpty ? .secondary : .primary)
                         .lineLimit(2)
                         .truncationMode(.head)
-                        .accessibilityLabel("Recorded combo: \(strokes.map(\.displayName).joined(separator: ", "))")
+                        .accessibilityLabel("\(isTmuxPrefix ? "Recorded prefix" : "Recorded combo"): \(strokes.map(\.displayName).joined(separator: ", "))")
                     HStack {
                         Button("Undo last") { _ = strokes.popLast() }
                             .disabled(strokes.isEmpty || isTypingText)
                         Spacer()
-                        Button("Clear combo", role: .destructive) {
+                        Button(isTmuxPrefix ? "Clear prefix" : "Clear combo", role: .destructive) {
                             strokes.removeAll()
                             armed = []
                         }
@@ -485,9 +508,11 @@ private struct KeyBindingEditor: View {
                     .disabled(isTypingText)
                     ScrollView(.horizontal) {
                         HStack {
-                            Button("tmux") { appendStroke(.init(action: .tmuxPrefix)) }
-                                .buttonStyle(.bordered)
-                                .accessibilityLabel("Insert tmux prefix")
+                            if !isTmuxPrefix {
+                                Button("tmux") { appendStroke(.init(action: .tmuxPrefix)) }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel("Insert tmux prefix")
+                            }
                             ForEach(Self.specialKeys, id: \.self) { action in
                                 Button(action.rawValue) { record(.init(action: action)) }
                                     .buttonStyle(.bordered)
@@ -497,48 +522,58 @@ private struct KeyBindingEditor: View {
                         }
                     }
                 } header: {
-                    Text("Record keys")
+                    Text(isTmuxPrefix ? "Record one key or chord" : "Record keys")
                 } footer: {
-                    Text("Press keys in order. On the iPhone keyboard, tap a modifier before typing its key. Swipe for more special keys.")
+                    Text(isTmuxPrefix
+                         ? "A new key or chord replaces the current prefix. On the iPhone keyboard, tap a modifier before typing its key."
+                         : "Press keys in order. On the iPhone keyboard, tap a modifier before typing its key. Swipe for more special keys.")
                 }
-                Section {
-                    TextField("Label (optional)", text: $label)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Toggle("Return to first level after tap", isOn: $returnToFirstLevel)
-                        .disabled(!canReturnToFirstLevel)
-                }
-                Section("Special buttons") {
-                    ScrollView(.horizontal) {
-                        HStack {
-                            ForEach([KeyAction.arrows, .control, .alt, .shift], id: \.self) { action in
-                                Button(action == .arrows ? "Arrow pad" : "\(action.title) latch") {
-                                    strokes = [.init(action: action)]
-                                    armed = []
+                if case .binding(let isNew, _, let delete) = purpose {
+                    Section {
+                        TextField("Label (optional)", text: $label)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Toggle("Return to first level after tap", isOn: $returnToFirstLevel)
+                            .disabled(!canReturnToFirstLevel)
+                    }
+                    Section("Special buttons") {
+                        ScrollView(.horizontal) {
+                            HStack {
+                                ForEach([KeyAction.arrows, .control, .alt, .shift], id: \.self) { action in
+                                    Button(action == .arrows ? "Arrow pad" : "\(action.title) latch") {
+                                        strokes = [.init(action: action)]
+                                        armed = []
+                                    }
+                                    .disabled(isTypingText)
+                                    .buttonStyle(.bordered)
                                 }
-                                .disabled(isTypingText)
-                                .buttonStyle(.bordered)
                             }
                         }
                     }
-                }
-                if !isNew {
-                    Button("Delete key", role: .destructive) {
-                        delete()
-                        dismiss()
+                    if !isNew {
+                        Button("Delete key", role: .destructive) {
+                            delete()
+                            dismiss()
+                        }
                     }
                 }
             }
             .scrollDismissesKeyboard(.never)
-            .navigationTitle(isNew ? "Add key" : "Edit key")
+            .navigationTitle(purpose.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        var binding = KeyBinding.recorded(strokes, label: label)
-                        binding.returnToFirstLevel = canReturnToFirstLevel && returnToFirstLevel ? true : nil
-                        save(binding)
+                        switch purpose {
+                        case .binding(_, let save, _):
+                            var binding = KeyBinding.recorded(strokes, label: label)
+                            binding.returnToFirstLevel = canReturnToFirstLevel && returnToFirstLevel ? true : nil
+                            save(binding)
+                        case .tmuxPrefix(let save):
+                            guard let prefix = strokes.first else { return }
+                            save(prefix)
+                        }
                         dismiss()
                     }
                     .disabled(strokes.isEmpty || isTypingText)
@@ -567,6 +602,10 @@ private struct KeyBindingEditor: View {
     }
 
     private func appendStroke(_ stroke: KeyStroke) {
+        if isTmuxPrefix {
+            if TmuxPrefix.isValid(stroke) { strokes = [stroke] }
+            return
+        }
         if let action = strokes.first?.action, action == .arrows || action.modifier != nil {
             strokes.removeAll()
         }

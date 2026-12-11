@@ -251,6 +251,21 @@ enum TmuxPrefix {
     static let defaultNotation = "C-b"
     static let defaultStroke = KeyStroke(text: "b", modifiers: .control)
 
+    static func restore(_ stored: String) -> KeyStroke {
+        if let stroke = try? JSONDecoder().decode(KeyStroke.self, from: Data(stored.utf8)), isValid(stroke) {
+            return stroke
+        }
+        return parse(stored) ?? defaultStroke
+    }
+
+    static func isValid(_ stroke: KeyStroke) -> Bool {
+        if stroke.action == .text {
+            guard stroke.text.count == 1,
+                  !stroke.text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return false }
+        }
+        return !stroke.encode().isEmpty
+    }
+
     private static let namedKeys: [String: KeyAction] = [
         "escape": .escape, "esc": .escape, "tab": .tab, "enter": .enter,
         "bspace": .backspace, "backspace": .backspace, "up": .up, "down": .down,

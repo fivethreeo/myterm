@@ -87,6 +87,11 @@ enum KeyLayoutChecks {
         precondition(TmuxPrefix.parse("M-b")?.encode() == "\u{1B}b")
         precondition(TmuxPrefix.parse("F12")?.encode() == "\u{1B}[24~")
         precondition(TmuxPrefix.parse("C-") == nil && TmuxPrefix.parse("C-a C-b") == nil)
+        let captured = KeyStroke(action: .home, modifiers: [.control, .alt])
+        let stored = String(decoding: try JSONEncoder().encode(captured), as: UTF8.self)
+        precondition(TmuxPrefix.restore(stored) == captured)
+        precondition(TmuxPrefix.restore("C-a") == changedPrefix)
+        precondition(!TmuxPrefix.isValid(.init(action: .tmuxPrefix)) && !TmuxPrefix.isValid(.init(text: "abc")))
 
         levels[6].name = "Custom"
         levels[6].keys.append(.init(action: .text, label: "G", text: "git status"))

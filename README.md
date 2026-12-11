@@ -24,7 +24,7 @@ When you tap a combo, its sequence appears in the upper-left corner of the termi
 
 Enable **Return to first level after tap** on a key or combo to switch back to level 1 after sending it, even if level 1 has no keys. The option is off by default.
 
-Tap **tmux** in the recorder to add a prefix step to a combo. Set the prefix in **Keys → tmux** (default `C-b`). Changing it updates all saved tmux steps without re-recording; literal chords such as Ctrl+B stay unchanged.
+Tap **tmux** in the recorder to add a prefix step to a combo. To change it from `C-b`, open **Keys → tmux prefix** and record one key or chord with the same editor. Changing it updates all saved tmux steps without re-recording; literal chords such as Ctrl+B stay unchanged.
 
 The terminal has no top bar. Scroll to the end of level 1 for **Customize keys**, **Set up SSH key**, **Hide keyboard**, and **Disconnect**. If level 1 has no keys, these controls are also available on the first level that has keys. Tap the terminal to show the keyboard again.
 
