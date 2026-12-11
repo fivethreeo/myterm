@@ -70,6 +70,12 @@ enum KeyLayoutChecks {
         precondition(KeyBinding.recorded([.init(text: "a", modifiers: .control)], label: "").action == .start)
         precondition(KeyBinding.recorded([.init(action: .arrows)], label: "").action == .arrows)
 
+        let next = KeyBinding.recorded([.init(text: "a", modifiers: .control), .init(text: ":next")], label: "")
+        precondition(next.keyStrokes.count == 2 && next.preview == "Ctrl+a → :next")
+        precondition(next.keyStrokes.map { $0.encode() }.joined() == "\u{01}:next")
+        let nextWithReturn = KeyBinding.recorded(next.keyStrokes + [.init(action: .enter)], label: "")
+        precondition(nextWithReturn.keyStrokes.map { $0.encode() }.joined() == "\u{01}:next\r")
+
         levels[6].name = "Custom"
         levels[6].keys.append(.init(action: .text, label: "G", text: "git status"))
         levels[6].keys.append(.init(action: .combo, label: "Tmux", strokes: [

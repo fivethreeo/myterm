@@ -16,6 +16,8 @@ The pinned level picker swaps the row for seven selectors. The six extra levels 
 
 Use **Clear combo** to re-record just the button you are editing, without deleting it. To change the order, tap **Reorder** for keys or **Reorder levels** for levels, drag the handles, then tap **Done** to save. Session controls stay on whichever level is first.
 
+Use **Type text** beside the recorder to add a string as one step. For example, record Ctrl+A, tap **Type text**, enter `:next`, then tap **Add**. Add the Return key (`↵`) separately if you want the shortcut to submit the command.
+
 The terminal has no top bar. Scroll to the end of the first level for **Customize keys**, **Hide keyboard**, and **Disconnect**. Tap the terminal to show the keyboard again.
 
 Double-tap the arrow pad to make swipes on the terminal send arrow keys instead of scrolling. Each step gives a light haptic tick. Double-tap the pad again or tap the pinned lock to restore normal scrolling.

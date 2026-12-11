@@ -360,6 +360,8 @@ private struct KeyBindingEditor: View {
     @State private var label: String
     @State private var strokes: [KeyStroke]
     @State private var armed: KeyModifiers = []
+    @State private var isTypingText = false
+    @State private var typedText = ""
     let isNew: Bool
     let save: (KeyBinding) -> Void
     let delete: () -> Void
@@ -382,7 +384,21 @@ private struct KeyBindingEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    KeyCaptureField(record: record)
+                    HStack {
+                        KeyCaptureField(typedText: isTypingText ? $typedText : nil,
+                                        record: record, submitText: addTypedText)
+                        if isTypingText {
+                            Button("Add", action: addTypedText)
+                                .disabled(typedText.isEmpty)
+                                .accessibilityLabel("Add typed text")
+                            Button("Cancel typing", systemImage: "xmark.circle", action: closeTextEntry)
+                                .labelStyle(.iconOnly)
+                        } else {
+                            Button("Type text") { isTypingText = true }
+                                .fixedSize()
+                        }
+                    }
+                    .buttonStyle(.borderless)
                     Text(strokes.isEmpty ? "No keys recorded" : strokes.map(\.displayName).joined(separator: " → "))
                         .foregroundStyle(strokes.isEmpty ? .secondary : .primary)
                         .lineLimit(2)
@@ -390,13 +406,13 @@ private struct KeyBindingEditor: View {
                         .accessibilityLabel("Recorded combo: \(strokes.map(\.displayName).joined(separator: ", "))")
                     HStack {
                         Button("Undo last") { _ = strokes.popLast() }
-                            .disabled(strokes.isEmpty)
+                            .disabled(strokes.isEmpty || isTypingText)
                         Spacer()
                         Button("Clear combo", role: .destructive) {
                             strokes.removeAll()
                             armed = []
                         }
-                        .disabled(strokes.isEmpty && armed.isEmpty)
+                        .disabled(isTypingText || strokes.isEmpty && armed.isEmpty)
                     }
                     .buttonStyle(.borderless)
                     HStack {
@@ -404,6 +420,7 @@ private struct KeyBindingEditor: View {
                         modifierButton("Alt", flag: .alt)
                         modifierButton("Shift", flag: .shift)
                     }
+                    .disabled(isTypingText)
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(Self.specialKeys, id: \.self) { action in
@@ -411,6 +428,7 @@ private struct KeyBindingEditor: View {
                                     .buttonStyle(.bordered)
                                     .accessibilityLabel(action.title)
                             }
+                            .disabled(isTypingText)
                         }
                     }
                 } header: {
@@ -431,6 +449,7 @@ private struct KeyBindingEditor: View {
                                     strokes = [.init(action: action)]
                                     armed = []
                                 }
+                                .disabled(isTypingText)
                                 .buttonStyle(.bordered)
                             }
                         }
@@ -453,16 +472,32 @@ private struct KeyBindingEditor: View {
                         save(.recorded(strokes, label: label))
                         dismiss()
                     }
-                    .disabled(strokes.isEmpty)
+                    .disabled(strokes.isEmpty || isTypingText)
                 }
             }
         }
+    }
+
+    private func addTypedText() {
+        guard !typedText.isEmpty else { return }
+        armed = []
+        appendStroke(.init(text: typedText))
+        closeTextEntry()
+    }
+
+    private func closeTextEntry() {
+        typedText = ""
+        isTypingText = false
     }
 
     private func record(_ stroke: KeyStroke) {
         var stroke = stroke
         stroke.modifiers.formUnion(armed)
         armed = []
+        appendStroke(stroke)
+    }
+
+    private func appendStroke(_ stroke: KeyStroke) {
         if let action = strokes.first?.action, action == .arrows || action.modifier != nil {
             strokes.removeAll()
         }
@@ -486,14 +521,17 @@ private struct KeyBindingEditor: View {
 }
 
 private struct KeyCaptureField: UIViewRepresentable {
+    let typedText: Binding<String>?
     let record: (KeyStroke) -> Void
+    let submitText: () -> Void
 
     func makeUIView(context: Context) -> Field {
         let field = Field()
-        field.placeholder = "Tap here and press keys"
-        field.accessibilityLabel = "Record key presses"
+        field.delegate = field
+        field.addTarget(field, action: #selector(Field.updateText), for: .editingChanged)
         field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
         field.spellCheckingType = .no
@@ -503,17 +541,36 @@ private struct KeyCaptureField: UIViewRepresentable {
         return field
     }
 
-    func updateUIView(_ field: Field, context: Context) { field.record = record }
+    func updateUIView(_ field: Field, context: Context) {
+        let isTyping = typedText != nil
+        let modeChanged = field.isTyping != isTyping
+        field.typedText = typedText
+        field.record = record
+        field.submitText = submitText
+        field.placeholder = isTyping ? "Text to send" : "Tap here and press keys"
+        field.accessibilityLabel = isTyping ? "Text to send" : "Record key presses"
+        if modeChanged {
+            field.text = typedText?.wrappedValue ?? ""
+            field.returnKeyType = isTyping ? .done : .default
+            if field.isFirstResponder {
+                field.reloadInputViews()
+            } else {
+                field.becomeFirstResponder()
+            }
+        }
+    }
 
     final class Field: UITextField, UITextFieldDelegate {
+        var typedText: Binding<String>?
         var record: ((KeyStroke) -> Void)?
+        var submitText: (() -> Void)?
+        var isTyping: Bool { typedText != nil }
         private var focusedOnce = false
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard window != nil, !focusedOnce else { return }
             focusedOnce = true
-            delegate = self
             DispatchQueue.main.async { [weak self] in
                 _ = self?.becomeFirstResponder()
             }
@@ -521,18 +578,29 @@ private struct KeyCaptureField: UIViewRepresentable {
 
         func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange,
                        replacementString string: String) -> Bool {
+            if isTyping { return true }
             if !string.isEmpty { record?(.init(text: string)) }
             return false
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-            record?(.init(action: .enter))
+            if isTyping { submitText?() }
+            else { record?(.init(action: .enter)) }
             return false
         }
 
-        override func deleteBackward() { record?(.init(action: .backspace)) }
+        @objc func updateText() { typedText?.wrappedValue = text ?? "" }
+
+        override func deleteBackward() {
+            if isTyping { super.deleteBackward() }
+            else { record?(.init(action: .backspace)) }
+        }
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            if isTyping {
+                super.pressesBegan(presses, with: event)
+                return
+            }
             let unhandled = presses.filter { press in
                 guard let key = press.key, let stroke = Self.stroke(for: key) else { return true }
                 record?(stroke)
