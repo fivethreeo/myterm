@@ -166,7 +166,6 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         levelOverlay.addTarget(self, action: #selector(dismissLevels), for: .touchUpInside)
         view.addSubview(levelOverlay)
         levelPicker.translatesAutoresizingMaskIntoConstraints = false
-        levelPicker.distribution = .fillEqually
         levelPicker.backgroundColor = UIColor(white: 0.19, alpha: 1)
         levelOverlay.addSubview(levelPicker)
         comboOverlay.translatesAutoresizingMaskIntoConstraints = false
@@ -197,7 +196,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
             levelOverlay.trailingAnchor.constraint(equalTo: swipeSurface.trailingAnchor),
             levelOverlay.bottomAnchor.constraint(equalTo: swipeSurface.bottomAnchor),
             levelPicker.leadingAnchor.constraint(equalTo: levelOverlay.leadingAnchor),
-            levelPicker.trailingAnchor.constraint(equalTo: levelOverlay.trailingAnchor),
+            levelPicker.trailingAnchor.constraint(lessThanOrEqualTo: levelOverlay.trailingAnchor),
             levelPicker.bottomAnchor.constraint(equalTo: levelOverlay.bottomAnchor),
             levelPicker.heightAnchor.constraint(equalToConstant: accessoryHeight),
             comboOverlay.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
@@ -458,9 +457,10 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
             var configuration = UIButton.Configuration.plain()
             configuration.title = name.isEmpty ? "\(slot + 1)" : name.lowercased()
             configuration.titleLineBreakMode = .byTruncatingTail
-            configuration.contentInsets = .init(top: 0, leading: 4, bottom: 0, trailing: 4)
+            configuration.contentInsets = .init(top: 0, leading: 8, bottom: 0, trailing: 8)
             configuration.baseForegroundColor = selected ? .systemYellow : .white
             let button = UIButton(configuration: configuration)
+            button.contentHorizontalAlignment = .leading
             button.titleLabel?.numberOfLines = 1
             button.tag = slot
             button.accessibilityLabel = name.isEmpty ? "Level \(slot + 1)" : "Level \(slot + 1): \(name)"
@@ -477,6 +477,9 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
             ]
             button.addTarget(self, action: #selector(selectLevel), for: .touchUpInside)
             levelPicker.addArrangedSubview(button)
+            let minimumWidth = button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            minimumWidth.priority = .defaultHigh
+            minimumWidth.isActive = true
         }
         levelOverlay.isHidden = false
         UIAccessibility.post(notification: .layoutChanged, argument: selectedButton)
