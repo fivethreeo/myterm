@@ -407,6 +407,10 @@ struct KeyLevel: Codable, Equatable {
 }
 
 struct KeyBarState {
+    static func shouldScroll(horizontal: Double, vertical: Double) -> Bool {
+        abs(horizontal) >= 18 && abs(horizontal) >= 1.5 * abs(vertical)
+    }
+
     private(set) var level = 0
 
     static func selectableLevels(in levels: [KeyLevel]) -> [Int] {

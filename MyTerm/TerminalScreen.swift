@@ -3,6 +3,7 @@ import Crypto
 import SwiftTerm
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import UniformTypeIdentifiers
 
 struct ConnectionAttempt: Identifiable {
@@ -36,6 +37,42 @@ struct TerminalScreen: UIViewControllerRepresentable {
 
 private final class KeyScrollView: UIScrollView {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
+}
+
+private final class KeyScrollGate: UIGestureRecognizer {
+    private weak var touch: UITouch?
+    private var start: CGPoint = .zero
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard touch == nil, let first = touches.first else { return }
+        touch = first
+        start = first.location(in: nil)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch, touches.contains(touch) else { return }
+        let current = touch.location(in: nil)
+        if KeyBarState.shouldScroll(horizontal: Double(current.x - start.x),
+                                    vertical: Double(current.y - start.y)) {
+            // Failing releases the scroll view's own pan recognizer.
+            state = .failed
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch, touches.contains(touch) { state = .recognized }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .failed
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    override func reset() {
+        super.reset()
+        touch = nil
+    }
 }
 
 private final class AccessoryTerminalView: TerminalView {
@@ -137,6 +174,11 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         levelSwipe.delegate = self
         accessory.addGestureRecognizer(levelSwipe)
         keyScroll.panGestureRecognizer.require(toFail: levelSwipe)
+        let scrollGate = KeyScrollGate(target: nil, action: nil)
+        scrollGate.cancelsTouchesInView = false
+        scrollGate.delaysTouchesEnded = false
+        keyScroll.addGestureRecognizer(scrollGate)
+        keyScroll.panGestureRecognizer.require(toFail: scrollGate)
         accessory.addSubview(keyScroll)
         keyScroll.addSubview(bar)
         let safeKeys = accessory.safeAreaLayoutGuide
