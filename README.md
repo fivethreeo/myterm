@@ -57,7 +57,9 @@ Use the **tmux** or **vim** recorder button so a shortcut follows future prefix 
 
 ## Clipboard access from the remote terminal
 
-OSC 52 lets remote apps copy UTF-8 text to the iPhone clipboard. Clipboard read requests require **Send Once** approval for the displayed SSH host. Denied requests get no reply. iOS may also ask for paste permission.
+OSC 52 copies text to the **iPhone clipboard**. The **tmux paste buffer** stays on the SSH host, and the optional `Ctrl-y` binding copies from that buffer to the **host's X11 clipboard**, not to the iPhone.
+
+If a remote app asks to read the iPhone clipboard, MyTerm shows the requesting host. Tap **Send Once** to approve. Denied requests get no reply, and iOS may also ask for paste permission.
 
 To try copying from an SSH shell:
 
@@ -65,7 +67,7 @@ To try copying from an SSH shell:
 printf '\033]52;c;%s\a' "$(printf 'Hello from SSH' | base64)"
 ```
 
-### Automatic copying in tmux and Vim
+### tmux: copy to the iPhone or the host desktop
 
 On the SSH host, add to `~/.tmux.conf`:
 
@@ -75,9 +77,17 @@ set -g allow-passthrough on
 set -g mode-keys vi
 ```
 
-Reload with `tmux source-file ~/.tmux.conf`. In copy mode (`C-a [` with a `C-a` prefix), press `Space` to start selecting and `Enter` to copy to MyTerm.
+Only enable passthrough in sessions you trust. If you also want `Ctrl-y` to copy the current tmux buffer to the host desktop, add this binding. It requires `xclip` and access to display `:0` on the SSH host:
 
-Install [vim-oscyank](https://github.com/ojroques/vim-oscyank) on the same host. Add to `~/.vimrc`:
+```tmux
+bind -n C-y run-shell -b "tmux save-buffer - | DISPLAY=:0 xclip -in -selection clipboard" \; display-message "Copied tmux buffer to clipboard"
+```
+
+Reload with `tmux source-file ~/.tmux.conf`. To copy to the iPhone, open copy mode (`C-a [` with a `C-a` prefix), press `Space` to start selecting, then press `Enter`.
+
+### Vim: copy on yank
+
+Install [vim-oscyank](https://github.com/ojroques/vim-oscyank) on the SSH host and add this to `~/.vimrc`. The hook sends the unnamed register to the iPhone after yanks, deletes, and changes. Inside tmux, it also updates the tmux paste buffer:
 
 ```vim
 if !empty($TMUX)
@@ -91,26 +101,12 @@ augroup YankToTmux
 augroup END
 ```
 
-Vim sends the unnamed register to MyTerm after yanks, deletes, and changes. Inside tmux, it also updates the tmux paste buffer. Only enable passthrough in sessions you trust. Clipboard reads still require approval.
-
-### Custom yank shortcuts
-
-The [vim-tbone](https://github.com/tpope/vim-tbone) mapping sends the selected lines to the tmux paste buffer without using OSC 52:
+If you want to copy selected lines **only to tmux**, install [vim-tbone](https://github.com/tpope/vim-tbone) and map `Space t c` in Visual mode:
 
 ```vim
 let mapleader = " "
 xnoremap <Leader>tc :Tyank<CR>
 ```
-
-In Visual mode, press `Space t c` to run `:Tyank`, or `y` to also copy to the iPhone through the hook above.
-
-For the custom tmux `Ctrl-y` shortcut, add this to `~/.tmux.conf` on the SSH host:
-
-```tmux
-bind -n C-y run-shell -b "tmux save-buffer - | DISPLAY=:0 xclip -in -selection clipboard" \; display-message "Copied tmux buffer to clipboard"
-```
-
-Reload the tmux config. This shortcut requires `xclip` and access to display `:0` on the SSH host. It copies to that host's X11 clipboard, not to MyTerm.
 
 ## Building
 
