@@ -130,7 +130,7 @@ struct TerminalSize: Equatable {
 @MainActor
 final class SSHSession {
     private enum Input {
-        case bytes([UInt8])
+        case bytes([[UInt8]])
         case resize(TerminalSize)
     }
 
@@ -142,7 +142,12 @@ final class SSHSession {
 
     func send(_ bytes: ArraySlice<UInt8>) {
         guard writable, !bytes.isEmpty else { return }
-        input.continuation.yield(.bytes(Array(bytes)))
+        input.continuation.yield(.bytes([Array(bytes)]))
+    }
+
+    func send(_ batches: [String]) {
+        guard writable, !batches.isEmpty else { return }
+        input.continuation.yield(.bytes(batches.map { Array($0.utf8) }))
     }
 
     func resize(_ newSize: TerminalSize) {
@@ -267,10 +272,13 @@ final class SSHSession {
                         for await event in self.input.stream {
                             try Task.checkCancellation()
                             switch event {
-                            case .bytes(let bytes):
-                                var buffer = ByteBuffer()
-                                buffer.writeBytes(bytes)
-                                try await writer.write(buffer)
+                            case .bytes(let batches):
+                                for (index, bytes) in batches.enumerated() {
+                                    if index > 0 { try await Task.sleep(for: .milliseconds(150)) }
+                                    var buffer = ByteBuffer()
+                                    buffer.writeBytes(bytes)
+                                    try await writer.write(buffer)
+                                }
                             case .resize(let size):
                                 try await writer.changeSize(cols: size.cols, rows: size.rows,
                                                             pixelWidth: 0, pixelHeight: 0)

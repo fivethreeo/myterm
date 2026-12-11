@@ -24,7 +24,7 @@ When you tap a combo, its sequence appears in the upper-left corner of the termi
 
 Enable **Return to first level after tap** on a key or combo to switch back to level 1 after sending it, even if level 1 has no keys. The option is off by default.
 
-**Windows** starts with named shortcuts for next, previous, last, list, and new tmux windows. **Buffers** starts with next, previous, first, last, and list for Vim buffers. Each button sends its prefix, a colon command, and Return. The other four levels start empty.
+**Windows** starts with named shortcuts for next, previous, last, list, and new tmux windows. **Buffers** starts with next, previous, first, last, and list for Vim buffers. Each button sends its prefix, a colon command, and Return. MyTerm waits briefly after opening the tmux command prompt before sending the command. The other four levels start empty.
 
 Tap **tmux** or **vim** in the recorder to add a prefix step to a combo. In **Keys → Prefixes**, record one key or chord to change either prefix. The defaults are `C-b` for tmux and `Esc` for Vim. Changes apply to saved prefix steps without re-recording; literal chords stay unchanged.
 

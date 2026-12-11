@@ -568,8 +568,12 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
 
     private func sendStrokes(_ strokes: [KeyStroke]) {
         let cursor = terminal.terminalInputStateSnapshot()?.applicationCursor ?? false
-        let payload = modifiers.encode(strokes, prefixes: prefixes, applicationCursor: cursor)
-        if !payload.isEmpty { terminal.send(txt: payload) }
+        let batches = modifiers.encodeBatches(strokes, prefixes: prefixes, applicationCursor: cursor)
+        if batches.count > 1 {
+            session.send(batches)
+        } else if let payload = batches.first {
+            terminal.send(txt: payload)
+        }
         refreshModifiers()
     }
 

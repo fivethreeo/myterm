@@ -156,17 +156,33 @@ struct ModifierLatch {
         return current
     }
 
-    mutating func encode(_ strokes: [KeyStroke], prefixes: KeyPrefixes, applicationCursor: Bool = false) -> String {
-        guard strokes.contains(where: { $0.action != .text || !$0.text.isEmpty }) else { return "" }
+    mutating func encodeBatches(_ strokes: [KeyStroke], prefixes: KeyPrefixes,
+                                applicationCursor: Bool = false) -> [String] {
+        guard strokes.contains(where: { $0.action != .text || !$0.text.isEmpty }) else { return [] }
         var firstKey = true
-        return strokes.map { stroke in
+        var afterTmuxPrefix = false
+        var batch = ""
+        var batches: [String] = []
+        for stroke in strokes {
+            let followsTmuxPrefix = afterTmuxPrefix
+            afterTmuxPrefix = stroke.action == .tmuxPrefix
             if let prefix = prefixes.resolve(stroke.action) {
-                return prefix.encode(applicationCursor: applicationCursor)
+                batch += prefix.encode(applicationCursor: applicationCursor)
+                continue
             }
             let latched = firstKey ? consume() : locked
             firstKey = false
-            return stroke.encode(with: latched, applicationCursor: applicationCursor)
-        }.joined()
+            let encoded = stroke.encode(with: latched, applicationCursor: applicationCursor)
+            if followsTmuxPrefix && encoded.hasPrefix(":") {
+                // tmux must install the command prompt before it can accept its text.
+                batches.append(batch + ":")
+                batch = String(encoded.dropFirst())
+            } else {
+                batch += encoded
+            }
+        }
+        if !batch.isEmpty { batches.append(batch) }
+        return batches
     }
 }
 
