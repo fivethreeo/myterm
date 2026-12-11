@@ -10,7 +10,7 @@ The terminal targets 90 columns in portrait on an iPhone SE. Its keyboard shows 
 
 `Ctrl-A` · `:` · `tab` · `drag arrows` · `home` · `end` · `ctrl`
 
-Swipe the row outside the arrow pad to reach `alt` just after `ctrl`. The arrow pad sends one step per drag out from center, with no hold-to-repeat. Return to center or lift your finger for another step. Tap a modifier to apply it to the next key, or double-tap to lock it. Tap a locked modifier to turn it off.
+Swipe the row outside the arrow pad to reach `alt` just after `ctrl`. Drag the arrow pad out from center for one step. Hold in that direction for one step every quarter second after a half-second pause, or return to center or lift your finger for another immediate step. Tap a modifier to apply it to the next key, or double-tap to lock it. Tap a locked modifier to turn it off.
 
 The pinned level picker swaps the row for seven selectors. The six extra levels start empty. In **Keys**, name a level or add, edit, and delete any key. The key editor records presses in order. With the iPhone keyboard, tap the editor's **Ctrl**, **Alt**, or **Shift** before typing the next key. With an external keyboard, press the chord directly. For example, record Ctrl+Alt+C as one press, or Ctrl+A then C as two.
 
