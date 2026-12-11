@@ -12,15 +12,17 @@ struct ConnectionAttempt: Identifiable {
 struct TerminalScreen: UIViewControllerRepresentable {
     let attempt: ConnectionAttempt
     let levels: [KeyLevel]
+    let tmuxPrefix: KeyStroke
     let editKeys: () -> Void
     let finished: (Error?) -> Void
 
     func makeUIViewController(context: Context) -> TerminalController {
-        TerminalController(attempt: attempt, levels: levels, editKeys: editKeys, finished: finished)
+        TerminalController(attempt: attempt, levels: levels, tmuxPrefix: tmuxPrefix, editKeys: editKeys, finished: finished)
     }
 
     func updateUIViewController(_ controller: TerminalController, context: Context) {
         controller.levels = levels
+        controller.tmuxPrefix = tmuxPrefix
     }
 
     static func dismantleUIViewController(_ controller: TerminalController, coordinator: ()) {
@@ -46,6 +48,7 @@ private final class AccessoryTerminalView: TerminalView {
 
 @MainActor
 final class TerminalController: UIViewController, TerminalViewDelegate, UIGestureRecognizerDelegate {
+    var tmuxPrefix: KeyStroke
     var levels: [KeyLevel] {
         didSet {
             guard oldValue != levels, isViewLoaded else { return }
@@ -82,10 +85,11 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
     private weak var arrowButton: UIButton?
     private var arrowRepeat: Task<Void, Never>?
 
-    init(attempt: ConnectionAttempt, levels: [KeyLevel], editKeys: @escaping () -> Void,
+    init(attempt: ConnectionAttempt, levels: [KeyLevel], tmuxPrefix: KeyStroke, editKeys: @escaping () -> Void,
          finished: @escaping (Error?) -> Void) {
         self.attempt = attempt
         self.levels = levels
+        self.tmuxPrefix = tmuxPrefix
         self.editKeys = editKeys
         self.finished = finished
         super.init(nibName: nil, bundle: nil)
@@ -457,12 +461,8 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
     }
 
     private func sendStrokes(_ strokes: [KeyStroke]) {
-        guard !strokes.isEmpty, strokes.contains(where: { $0.action != .text || !$0.text.isEmpty }) else { return }
-        let latched = modifiers.consume()
         let cursor = terminal.terminalInputStateSnapshot()?.applicationCursor ?? false
-        let payload = strokes.enumerated().map { index, stroke in
-            stroke.encode(with: index == 0 ? latched : modifiers.locked, applicationCursor: cursor)
-        }.joined()
+        let payload = modifiers.encode(strokes, tmuxPrefix: tmuxPrefix, applicationCursor: cursor)
         if !payload.isEmpty { terminal.send(txt: payload) }
         refreshModifiers()
     }

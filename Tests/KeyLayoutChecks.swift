@@ -70,6 +70,23 @@ enum KeyLayoutChecks {
         let nextWithReturn = KeyBinding.recorded(next.keyStrokes + [.init(action: .enter)], label: "")
         precondition(nextWithReturn.keyStrokes.map { $0.encode() }.joined() == "\u{01}:next\r")
 
+        let tmuxNext = KeyBinding.recorded([.init(action: .tmuxPrefix), .init(text: ":next")], label: "")
+        let savedTmuxNext = try JSONDecoder().decode(KeyBinding.self, from: JSONEncoder().encode(tmuxNext))
+        precondition(savedTmuxNext.preview == "tmux prefix → :next")
+        let defaultPrefix = TmuxPrefix.parse(TmuxPrefix.defaultNotation)!
+        let changedPrefix = TmuxPrefix.parse("C-a")!
+        precondition(defaultPrefix == TmuxPrefix.defaultStroke)
+        precondition(latch.encode(savedTmuxNext.keyStrokes, tmuxPrefix: defaultPrefix) == "\u{02}:next")
+        precondition(latch.encode(savedTmuxNext.keyStrokes, tmuxPrefix: changedPrefix) == "\u{01}:next")
+        precondition(latch.encode([defaultPrefix], tmuxPrefix: changedPrefix) == "\u{02}")
+        latch.tap(.alt, at: 7)
+        precondition(latch.encode([.init(action: .tmuxPrefix)], tmuxPrefix: changedPrefix) == "\u{01}")
+        precondition(latch.encode(savedTmuxNext.keyStrokes, tmuxPrefix: changedPrefix) == "\u{01}\u{1B}:next")
+        precondition(TmuxPrefix.parse("C-Space")?.encode() == "\u{00}")
+        precondition(TmuxPrefix.parse("M-b")?.encode() == "\u{1B}b")
+        precondition(TmuxPrefix.parse("F12")?.encode() == "\u{1B}[24~")
+        precondition(TmuxPrefix.parse("C-") == nil && TmuxPrefix.parse("C-a C-b") == nil)
+
         levels[6].name = "Custom"
         levels[6].keys.append(.init(action: .text, label: "G", text: "git status"))
         levels[6].keys.append(.init(action: .combo, label: "Tmux", strokes: [

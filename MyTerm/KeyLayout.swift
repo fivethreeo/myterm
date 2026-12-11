@@ -7,6 +7,7 @@ enum KeyAction: String, Codable, CaseIterable {
     case escape = "Esc", shiftTab = "⇤", pageUp = "PgUp", pageDown = "PgDn"
     case insert = "Ins", delete = "Del", backspace = "⌫", enter = "↵"
     case interrupt = "^C", eof = "^D", suspend = "^Z"
+    case tmuxPrefix = "tmux"
     case slash = "/", dash = "-", pipe = "|", tilde = "~", backtick = "`"
     case f1 = "F1", f2 = "F2", f3 = "F3", f4 = "F4", f5 = "F5", f6 = "F6"
     case f7 = "F7", f8 = "F8", f9 = "F9", f10 = "F10", f11 = "F11", f12 = "F12"
@@ -26,6 +27,7 @@ enum KeyAction: String, Codable, CaseIterable {
         case .interrupt: "Control-C"
         case .eof: "Control-D"
         case .suspend: "Control-Z"
+        case .tmuxPrefix: "tmux prefix"
         default: rawValue
         }
     }
@@ -58,7 +60,7 @@ enum KeyAction: String, Codable, CaseIterable {
         case .f11: "\u{1B}[23~"
         case .f12: "\u{1B}[24~"
         case .colon, .slash, .dash, .pipe, .tilde, .backtick: rawValue
-        case .control, .alt, .shift, .combo, .arrows, .up, .down, .left, .right, .home, .end, .text: nil
+        case .control, .alt, .shift, .combo, .arrows, .up, .down, .left, .right, .home, .end, .text, .tmuxPrefix: nil
         }
     }
 
@@ -147,6 +149,19 @@ struct ModifierLatch {
         lastTap = nil
         return current
     }
+
+    mutating func encode(_ strokes: [KeyStroke], tmuxPrefix: KeyStroke, applicationCursor: Bool = false) -> String {
+        guard strokes.contains(where: { $0.action != .text || !$0.text.isEmpty }) else { return "" }
+        var firstKey = true
+        return strokes.map { stroke in
+            if stroke.action == .tmuxPrefix {
+                return tmuxPrefix.encode(applicationCursor: applicationCursor)
+            }
+            let latched = firstKey ? consume() : locked
+            firstKey = false
+            return stroke.encode(with: latched, applicationCursor: applicationCursor)
+        }.joined()
+    }
 }
 
 struct KeyStroke: Codable, Equatable {
@@ -225,6 +240,46 @@ struct KeyStroke: Codable, Equatable {
         }
         guard !result.isEmpty else { return "" }
         return (modifiers.contains(.alt) ? esc : "") + result
+    }
+}
+
+enum TmuxPrefix {
+    static let defaultNotation = "C-b"
+    static let defaultStroke = KeyStroke(text: "b", modifiers: .control)
+
+    private static let namedKeys: [String: KeyAction] = [
+        "escape": .escape, "esc": .escape, "tab": .tab, "enter": .enter,
+        "bspace": .backspace, "backspace": .backspace, "up": .up, "down": .down,
+        "left": .left, "right": .right, "home": .home, "end": .end
+    ].merging(Dictionary(uniqueKeysWithValues: (1...12).compactMap { number in
+        let name = "F\(number)"
+        return KeyAction(rawValue: name).map { (name.lowercased(), $0) }
+    })) { current, _ in current }
+
+    static func parse(_ notation: String) -> KeyStroke? {
+        var key = notation.trimmingCharacters(in: .whitespacesAndNewlines)[...]
+        var modifiers: KeyModifiers = []
+        while let modifier: KeyModifiers = key.hasPrefix("C-") ? .control : key.hasPrefix("M-") ? .alt : nil {
+            guard !modifiers.contains(modifier) else { return nil }
+            modifiers.insert(modifier)
+            key = key.dropFirst(2)
+        }
+        let name = key.lowercased()
+        var stroke: KeyStroke
+        if let action = namedKeys[name] {
+            stroke = .init(action: action)
+        } else {
+            if name == "space" { key = " " }
+            guard key.count == 1, !key.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+                return nil
+            }
+            stroke = .init(text: String(key))
+        }
+        if modifiers.contains(.control), stroke.encode(with: .control) == stroke.encode() {
+            return nil
+        }
+        stroke.modifiers = modifiers
+        return stroke
     }
 }
 
