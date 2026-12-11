@@ -2,6 +2,7 @@ import Crypto
 import SwiftTerm
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct ConnectionAttempt: Identifiable {
     let id = UUID()
@@ -747,6 +748,30 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
     }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) { session.send(data) }
+    func clipboardCopy(source: TerminalView, content: Data) {
+        guard let text = String(data: content, encoding: .utf8) else { return }
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
+    }
+
+    func clipboardRead(source: TerminalView) -> Data? {
+        guard viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+              presentedViewController == nil else { return nil }
+        let alert = UIAlertController(
+            title: "Send clipboard text?",
+            message: "Send the current iPhone clipboard text to \(attempt.endpoint.address)?",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Don't Send", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Send Once", style: .default) { [weak self] _ in
+            guard let self, let text = UIPasteboard.general.string else { return }
+            let payload = Data(text.utf8).base64EncodedString()
+            self.session.send(["\u{1B}]52;c;\(payload)\u{1B}\\"])
+        })
+        present(alert, animated: true)
+        // SwiftTerm's callback is synchronous; send the reply after approval instead.
+        return nil
+    }
+
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         session.resize(.init(cols: newCols, rows: newRows))
     }

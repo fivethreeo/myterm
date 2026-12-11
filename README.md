@@ -55,6 +55,18 @@ Four more levels start empty. Set the prefixes in **Keys → Prefixes**: tmux de
 
 Use the **tmux** or **vim** recorder button so a shortcut follows future prefix changes. For tmux, this also adds a brief pause after opening the `:` prompt. Literal chords don't get that pause.
 
+## Clipboard access from the remote terminal
+
+OSC 52 lets remote apps copy UTF-8 text to the iPhone clipboard. Clipboard read requests require **Send Once** approval for the displayed SSH host. Denied requests get no reply. iOS may also ask for paste permission.
+
+To try copying from an SSH shell:
+
+```sh
+printf '\033]52;c;%s\a' "$(printf 'Hello from SSH' | base64)"
+```
+
+In tmux, run `tmux set-option -s set-clipboard external` to let tmux copy-mode send selections to MyTerm.
+
 ## Building
 
 Open `MyTerm.xcodeproj` in Xcode 26+ and run **MyTerm** on an iOS 17+ simulator. To run on a device from Xcode, set your team under **Signing & Capabilities**.
