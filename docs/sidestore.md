@@ -42,17 +42,4 @@ Open `http://192.168.1.50:8000/source.json` in Safari on the phone. If it loads,
 
 Install `gh` and run `gh auth login`. Replace `--build-number 1` with `--github` to download the latest successful build on `main`, or use `--github RUN_ID` to pick one. This does not start a build.
 
-## Add MyTerm to an existing WebEasy source
-
-To add MyTerm to an existing WebEasy catalog:
-
-```sh
-python3 scripts/publish_ipa.py \
-  --build-number 1 \
-  --webeasy \
-  --store-dir ../webeasy/dev-host/public/store
-```
-
-Other apps are left alone. Rerun this command if WebEasy regenerates the catalog.
-
-Already have an IPA? Pass it to `make_sidestore_source.py` or `publish_to_webeasy.py` with `--ipa`.
+Already have an IPA? Use `make_sidestore_source.py` with `--ipa`, `--store-dir`, and `--source-url`.
