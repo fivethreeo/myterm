@@ -360,30 +360,37 @@ struct KeyLevel: Codable, Equatable {
         .level("Extra", [.escape, .tab, .control, .arrows, .home, .end, .enter])
     ]
 
+    private static let bufferCommands = [
+        ("next", ":bnext"), ("prev", ":bprevious"), ("first", ":bfirst"),
+        ("last", ":blast"), ("list", ":buffers")
+    ]
+    private static let previousBuffers = commands("Buffers", prefix: .vimPrefix, bufferCommands)
+    private static let buffers = commands("Buffers", prefix: .vimPrefix, bufferCommands + [
+        ("new", ":enew"), ("saveall", ":wall")
+    ])
+
     static let defaults: [Self] = [
         .level("Shell", [.start, .colon, .tab, .arrows, .home, .end, .control, .alt]),
         .commands("Windows", prefix: .tmuxPrefix, [
             ("next", ":next"), ("prev", ":previous-window"), ("last", ":last-window"),
             ("list", ":choose-tree -w"), ("new", ":new-window")
         ]),
-        .commands("Buffers", prefix: .vimPrefix, [
-            ("next", ":bnext"), ("prev", ":bprevious"), ("first", ":bfirst"),
-            ("last", ":blast"), ("list", ":buffers")
-        ])
+        buffers
     ] + (4...7).map { .level("\($0)", []) }
 
     private struct SavedLevels: Codable {
         var levels: [KeyLevel]
+        var version: Int?
     }
 
     static func encode(_ levels: [Self]) throws -> Data {
-        try JSONEncoder().encode(SavedLevels(levels: levels))
+        try JSONEncoder().encode(SavedLevels(levels: levels, version: 2))
     }
 
     static func decode(_ data: Data) -> [Self] {
         let decoder = JSONDecoder()
         if let saved = try? decoder.decode(SavedLevels.self, from: data), saved.levels.count == defaults.count {
-            return saved.levels
+            return (saved.version ?? 1) < 2 ? saved.levels.map(upgradeBuffers) : saved.levels
         }
         guard let levels = try? decoder.decode([Self].self, from: data),
               levels.count == defaults.count
@@ -391,8 +398,12 @@ struct KeyLevel: Codable, Equatable {
         return levels.enumerated().map { index, level in
             if level == legacyDefaults[index] { return defaults[index] }
             if (index == 1 || index == 2), level == .level("\(index + 1)", []) { return defaults[index] }
-            return level
+            return upgradeBuffers(level)
         }
+    }
+
+    private static func upgradeBuffers(_ level: Self) -> Self {
+        level == previousBuffers ? buffers : level
     }
 
     private static func commands(_ name: String, prefix: KeyAction, _ commands: [(String, String)]) -> Self {

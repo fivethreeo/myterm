@@ -3,8 +3,8 @@
 MyTerm is a compact SSH terminal for iPhone (iOS 17+).
 
 - Passwords, Ed25519 keys, and saved host profiles.
-- Targets 90 columns in portrait on an iPhone SE.
-- One scrollable key row, with customizable tmux and Vim shortcuts.
+- First-class tmux and Vim support, with configurable prefixes and dedicated window and buffer shortcuts.
+- One scrollable key row; targets 90 columns in portrait on an iPhone SE.
 - A Lock Screen Live Activity shows the current SSH address if Live Activities are enabled. It does not keep SSH running in the background.
 
 **Install:** Build the IPA locally (preferred) or get one from [GitHub Actions](https://github.com/fivethreeo/myterm/actions/workflows/build-ios.yml). See the [SideStore guide](docs/sidestore.md).
@@ -50,7 +50,7 @@ A tapped combo appears in the upper-left corner for five seconds. It doesn't res
 | Level | Preset buttons | Example |
 | --- | --- | --- |
 | **Windows** | `next`, `prev`, `last`, `list`, `new` | tmux prefix → `:next` → Return |
-| **Buffers** | `next`, `prev`, `first`, `last`, `list` | Vim prefix → `:bnext` → Return |
+| **Buffers** | `next`, `prev`, `first`, `last`, `list`, `new`, `saveall` | `new` opens an empty buffer (`:enew`); `saveall` writes all changed buffers (`:wall`). |
 
 Four more levels start empty. Set the prefixes in **Keys → Prefixes**: tmux defaults to `C-b`; Vim defaults to `Esc` to return to Normal mode.
 
