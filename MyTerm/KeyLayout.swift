@@ -90,7 +90,11 @@ struct KeyBinding: Codable, Equatable {
         return action.rawValue.lowercased()
     }
 
-    var preview: String { keyStrokes.map(\.displayName).joined(separator: " → ") }
+    func preview(tmuxPrefix: KeyStroke? = nil) -> String {
+        keyStrokes.map { stroke in
+            (stroke.action == .tmuxPrefix ? tmuxPrefix ?? stroke : stroke).displayName
+        }.joined(separator: " → ")
+    }
 
     var keyStrokes: [KeyStroke] {
         if action == .combo { return strokes ?? [] }

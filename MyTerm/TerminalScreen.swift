@@ -73,6 +73,9 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
     private let bar = UIStackView()
     private let levelOverlay = UIControl()
     private let levelPicker = UIStackView()
+    private let comboOverlay = UIView()
+    private let comboLabel = UILabel()
+    private var comboDismissal: Task<Void, Never>?
     private var widthConstraint: NSLayoutConstraint!
     private var measuredWidth: CGFloat = 0
     private var measuredScale: CGFloat = 0
@@ -165,6 +168,19 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         levelPicker.distribution = .fillEqually
         levelPicker.backgroundColor = UIColor(white: 0.19, alpha: 1)
         levelOverlay.addSubview(levelPicker)
+        comboOverlay.translatesAutoresizingMaskIntoConstraints = false
+        comboOverlay.isHidden = true
+        comboOverlay.isUserInteractionEnabled = false
+        comboOverlay.backgroundColor = UIColor(white: 0.14, alpha: 0.96)
+        comboOverlay.layer.cornerRadius = 8
+        comboLabel.translatesAutoresizingMaskIntoConstraints = false
+        comboLabel.font = .preferredFont(forTextStyle: .footnote)
+        comboLabel.adjustsFontForContentSizeCategory = true
+        comboLabel.textColor = .white
+        comboLabel.numberOfLines = 3
+        comboLabel.lineBreakMode = .byTruncatingTail
+        comboOverlay.addSubview(comboLabel)
+        view.addSubview(comboOverlay)
         let safe = view.safeAreaLayoutGuide
         widthConstraint = terminal.widthAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
@@ -183,6 +199,13 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
             levelPicker.trailingAnchor.constraint(equalTo: levelOverlay.trailingAnchor),
             levelPicker.bottomAnchor.constraint(equalTo: levelOverlay.bottomAnchor),
             levelPicker.heightAnchor.constraint(equalToConstant: accessoryHeight),
+            comboOverlay.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+            comboOverlay.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
+            comboOverlay.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -8),
+            comboLabel.leadingAnchor.constraint(equalTo: comboOverlay.leadingAnchor, constant: 10),
+            comboLabel.trailingAnchor.constraint(equalTo: comboOverlay.trailingAnchor, constant: -10),
+            comboLabel.topAnchor.constraint(equalTo: comboOverlay.topAnchor, constant: 6),
+            comboLabel.bottomAnchor.constraint(equalTo: comboOverlay.bottomAnchor, constant: -6),
             widthConstraint
         ])
     }
@@ -235,6 +258,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
 
     func stop() {
         task?.cancel()
+        comboDismissal?.cancel()
         stopArrows()
         session.stop()
         terminal.resignFirstResponder()
@@ -438,10 +462,23 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
             refreshModifiers()
         } else if key.action != .arrows {
             sendStrokes(key.keyStrokes)
+            if key.action == .combo { showCombo(key.preview(tmuxPrefix: tmuxPrefix)) }
             if barState.returnToFirstLevel(after: key) {
                 dismissLevels()
                 refreshBarForLevelChange()
             }
+        }
+    }
+
+    private func showCombo(_ preview: String) {
+        guard !preview.isEmpty else { return }
+        comboDismissal?.cancel()
+        comboLabel.text = preview
+        comboOverlay.isHidden = false
+        comboDismissal = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.comboOverlay.isHidden = true
         }
     }
 

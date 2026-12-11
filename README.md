@@ -18,6 +18,8 @@ Use **Clear combo** to re-record just the button you are editing, without deleti
 
 Use **Type text** beside the recorder to add a string as one step. For example, record Ctrl+A, tap **Type text**, enter `:next`, then tap **Add**. Add the Return key (`↵`) separately if you want the shortcut to submit the command.
 
+When you tap a combo, its sequence appears in the upper-left corner of the terminal for five seconds without resizing the terminal.
+
 Enable **Return to first level after tap** on a key or combo to switch back to level 1 after sending it, even if level 1 has no keys. The option is off by default.
 
 Tap **tmux** in the recorder to add a prefix step to a combo. Set the prefix in **Keys → tmux** (default `C-b`). Changing it updates all saved tmux steps without re-recording; literal chords such as Ctrl+B stay unchanged.

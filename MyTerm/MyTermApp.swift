@@ -322,7 +322,7 @@ private struct KeyEditor: View {
                     HStack {
                         Text(key.displayLabel)
                         Spacer()
-                        Text(key.preview).lineLimit(1).foregroundStyle(.secondary)
+                        Text(key.preview()).lineLimit(1).foregroundStyle(.secondary)
                         if !editMode.isEditing {
                             Image(systemName: "chevron.right").foregroundStyle(.secondary)
                         }

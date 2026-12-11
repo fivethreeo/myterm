@@ -58,23 +58,24 @@ enum KeyLayoutChecks {
         precondition(KeyStroke(action: .text, text: "2", modifiers: [.shift, .control]).encode() == "\u{00}")
 
         let recorded = KeyBinding.recorded([chord, .init(action: .down)], label: "Move")
-        precondition(recorded.preview == "Ctrl+Alt+c → Down arrow")
+        precondition(recorded.preview() == "Ctrl+Alt+c → Down arrow")
         precondition(recorded.displayLabel == "move")
         precondition(recorded.keyStrokes.map { $0.encode() }.joined() == "\u{1B}\u{03}\u{1B}[B")
         precondition(KeyBinding.recorded([.init(text: "a", modifiers: .control)], label: "").action == .start)
         precondition(KeyBinding.recorded([.init(action: .arrows)], label: "").action == .arrows)
 
         let next = KeyBinding.recorded([.init(text: "a", modifiers: .control), .init(text: ":next")], label: "")
-        precondition(next.keyStrokes.count == 2 && next.preview == "Ctrl+a → :next")
+        precondition(next.keyStrokes.count == 2 && next.preview() == "Ctrl+a → :next")
         precondition(next.keyStrokes.map { $0.encode() }.joined() == "\u{01}:next")
         let nextWithReturn = KeyBinding.recorded(next.keyStrokes + [.init(action: .enter)], label: "")
         precondition(nextWithReturn.keyStrokes.map { $0.encode() }.joined() == "\u{01}:next\r")
 
         let tmuxNext = KeyBinding.recorded([.init(action: .tmuxPrefix), .init(text: ":next")], label: "")
         let savedTmuxNext = try JSONDecoder().decode(KeyBinding.self, from: JSONEncoder().encode(tmuxNext))
-        precondition(savedTmuxNext.preview == "tmux prefix → :next")
+        precondition(savedTmuxNext.preview() == "tmux prefix → :next")
         let defaultPrefix = TmuxPrefix.parse(TmuxPrefix.defaultNotation)!
         let changedPrefix = TmuxPrefix.parse("C-a")!
+        precondition(savedTmuxNext.preview(tmuxPrefix: changedPrefix) == "Ctrl+a → :next")
         precondition(defaultPrefix == TmuxPrefix.defaultStroke)
         precondition(latch.encode(savedTmuxNext.keyStrokes, tmuxPrefix: defaultPrefix) == "\u{02}:next")
         precondition(latch.encode(savedTmuxNext.keyStrokes, tmuxPrefix: changedPrefix) == "\u{01}:next")
