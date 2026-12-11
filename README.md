@@ -93,7 +93,7 @@ augroup END
 
 Vim sends the unnamed register to MyTerm after yanks, deletes, and changes. Inside tmux, it also updates the tmux paste buffer. Only enable passthrough in sessions you trust. Clipboard reads still require approval.
 
-### Custom Vim yank shortcut
+### Custom yank shortcuts
 
 The [vim-tbone](https://github.com/tpope/vim-tbone) mapping sends the selected lines to the tmux paste buffer without using OSC 52:
 
@@ -103,6 +103,14 @@ xnoremap <Leader>tc :Tyank<CR>
 ```
 
 In Visual mode, press `Space t c` to run `:Tyank`, or `y` to also copy to the iPhone through the hook above.
+
+For the custom tmux `Ctrl-y` shortcut, add this to `~/.tmux.conf` on the SSH host:
+
+```tmux
+bind -n C-y run-shell -b "tmux save-buffer - | DISPLAY=:0 xclip -in -selection clipboard" \; display-message "Copied tmux buffer to clipboard"
+```
+
+Reload the tmux config. This shortcut requires `xclip` and access to display `:0` on the SSH host. It copies to that host's X11 clipboard, not to MyTerm.
 
 ## Building
 
