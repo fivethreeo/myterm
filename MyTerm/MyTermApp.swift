@@ -359,6 +359,7 @@ private struct KeyBindingEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var label: String
     @State private var strokes: [KeyStroke]
+    @State private var returnToFirstLevel: Bool
     @State private var armed: KeyModifiers = []
     @State private var isTypingText = false
     @State private var typedText = ""
@@ -375,9 +376,15 @@ private struct KeyBindingEditor: View {
     init(key: KeyBinding, isNew: Bool, save: @escaping (KeyBinding) -> Void, delete: @escaping () -> Void) {
         _label = State(initialValue: key.label)
         _strokes = State(initialValue: isNew ? [] : key.keyStrokes)
+        _returnToFirstLevel = State(initialValue: key.returnToFirstLevel == true)
         self.isNew = isNew
         self.save = save
         self.delete = delete
+    }
+
+    private var canReturnToFirstLevel: Bool {
+        guard let action = strokes.first?.action else { return false }
+        return action != .arrows && action.modifier == nil
     }
 
     var body: some View {
@@ -440,6 +447,8 @@ private struct KeyBindingEditor: View {
                     TextField("Label (optional)", text: $label)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    Toggle("Return to first level after tap", isOn: $returnToFirstLevel)
+                        .disabled(!canReturnToFirstLevel)
                 }
                 Section("Special buttons") {
                     ScrollView(.horizontal) {
@@ -469,7 +478,9 @@ private struct KeyBindingEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        save(.recorded(strokes, label: label))
+                        var binding = KeyBinding.recorded(strokes, label: label)
+                        binding.returnToFirstLevel = canReturnToFirstLevel && returnToFirstLevel ? true : nil
+                        save(binding)
                         dismiss()
                     }
                     .disabled(strokes.isEmpty || isTypingText)

@@ -77,6 +77,7 @@ struct KeyBinding: Codable, Equatable {
     var label = ""
     var text = ""
     var strokes: [KeyStroke]? = nil
+    var returnToFirstLevel: Bool? = nil
 
     var displayLabel: String {
         if !label.isEmpty { return label.lowercased() }
@@ -267,17 +268,23 @@ struct KeyBarState {
     }
 
     func showsSessionControls(in levels: [KeyLevel]) -> Bool {
-        level == (Self.selectableLevels(in: levels).first ?? 0)
+        level == 0 || level == Self.selectableLevels(in: levels).first
     }
 
     mutating func updateLevels(_ levels: [KeyLevel]) {
         let selectable = Self.selectableLevels(in: levels)
-        if !selectable.contains(level) { level = selectable.first ?? 0 }
+        if level != 0 && !selectable.contains(level) { level = selectable.first ?? 0 }
     }
 
     mutating func selectLevel(_ slot: Int, in levels: [KeyLevel]) -> Bool {
         guard levels.indices.contains(slot), !levels[slot].keys.isEmpty else { return false }
         level = slot
+        return true
+    }
+
+    mutating func returnToFirstLevel(after key: KeyBinding) -> Bool {
+        guard key.returnToFirstLevel == true, level != 0 else { return false }
+        level = 0
         return true
     }
 

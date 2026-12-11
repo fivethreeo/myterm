@@ -18,7 +18,9 @@ Use **Clear combo** to re-record just the button you are editing, without deleti
 
 Use **Type text** beside the recorder to add a string as one step. For example, record Ctrl+A, tap **Type text**, enter `:next`, then tap **Add**. Add the Return key (`↵`) separately if you want the shortcut to submit the command.
 
-The terminal has no top bar. Scroll to the end of the first level with keys for **Customize keys**, **Hide keyboard**, and **Disconnect**. If all levels are empty, these controls stay on the bar. Tap the terminal to show the keyboard again.
+Enable **Return to first level after tap** on a key or combo to switch back to level 1 after sending it, even if level 1 has no keys. The option is off by default.
+
+The terminal has no top bar. Scroll to the end of level 1 for **Customize keys**, **Hide keyboard**, and **Disconnect**. If level 1 has no keys, these controls are also available on the first level that has keys. Tap the terminal to show the keyboard again.
 
 Double-tap the arrow pad to make swipes on the terminal send arrow keys instead of scrolling. Each step gives a light haptic tick, and the pad turns yellow while locked. Double-tap the pad again to restore normal scrolling.
 

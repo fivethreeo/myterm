@@ -399,9 +399,13 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         guard barState.selectLevel(sender.tag, in: levels) else { return }
         dismissLevels()
         if barState.level != previousLevel {
-            refreshBar(offset: 0)
-            keyScroll.flashScrollIndicators()
+            refreshBarForLevelChange()
         }
+    }
+
+    private func refreshBarForLevelChange() {
+        refreshBar(offset: 0)
+        keyScroll.flashScrollIndicators()
     }
 
     @objc private func focusTerminal() {
@@ -430,6 +434,10 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
             refreshModifiers()
         } else if key.action != .arrows {
             sendStrokes(key.keyStrokes)
+            if barState.returnToFirstLevel(after: key) {
+                dismissLevels()
+                refreshBarForLevelChange()
+            }
         }
     }
 
