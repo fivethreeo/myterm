@@ -245,6 +245,8 @@ struct KeyBarState {
     private(set) var level = 0
     private(set) var choosingLevel = false
 
+    var showsSessionControls: Bool { level == 0 && !choosingLevel }
+
     mutating func togglePicker() {
         choosingLevel.toggle()
     }

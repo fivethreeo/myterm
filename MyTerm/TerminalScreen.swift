@@ -58,7 +58,6 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     private let keyScroll = KeyScrollView()
     private let bar = UIStackView()
     private let levelButton = UIButton(configuration: .plain())
-    private let status = UILabel()
     private var widthConstraint: NSLayoutConstraint!
     private var measuredWidth: CGFloat = 0
     private var measuredScale: CGFloat = 0
@@ -69,7 +68,6 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     private var arrowDirection: ArrowDirection?
     private weak var arrowButton: UIButton?
     private var arrowRepeat: Task<Void, Never>?
-    private var keyboardButton: UIButton!
 
     init(attempt: ConnectionAttempt, levels: [KeyLevel], editKeys: @escaping () -> Void,
          finished: @escaping (Error?) -> Void) {
@@ -136,45 +134,12 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardHidden),
                                                name: UIResponder.keyboardDidHideNotification, object: nil)
 
-        status.text = "Connecting…"
-        status.textColor = UIColor(white: 0.82, alpha: 1)
-        status.font = .preferredFont(forTextStyle: .footnote)
-        status.adjustsFontForContentSizeCategory = true
-        status.lineBreakMode = .byTruncatingMiddle
-        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let keys = headerButton("slider.horizontal.3", label: "Customize keys") { [weak self] in
-            self?.terminal.resignFirstResponder()
-            self?.editKeys()
-        }
-        keyboardButton = headerButton("keyboard", label: "Toggle keyboard") { [weak self] in
-            guard let self else { return }
-            if terminal.isFirstResponder {
-                terminal.resignFirstResponder()
-            } else {
-                terminal.becomeFirstResponder()
-            }
-        }
-        keyboardButton.isEnabled = false
-        let close = headerButton("xmark", label: "Disconnect") { [weak self] in
-            self?.stop()
-            self?.finished(nil)
-        }
-        let header = UIStackView(arrangedSubviews: [status, keys, keyboardButton, close])
-        header.alignment = .center
-        header.isLayoutMarginsRelativeArrangement = true
-        header.directionalLayoutMargins.leading = 8
         terminal.translatesAutoresizingMaskIntoConstraints = false
-        header.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(header)
         view.addSubview(terminal)
         let safe = view.safeAreaLayoutGuide
         widthConstraint = terminal.widthAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            header.topAnchor.constraint(equalTo: safe.topAnchor),
-            header.heightAnchor.constraint(equalToConstant: 34),
-            terminal.topAnchor.constraint(equalTo: header.bottomAnchor),
+            terminal.topAnchor.constraint(equalTo: safe.topAnchor),
             terminal.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             terminal.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             widthConstraint
@@ -218,8 +183,6 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
             do {
                 try await session.run(endpoint: attempt.endpoint, credential: attempt.credential,
                                       fingerprint: attempt.fingerprint, ready: {
-                    self.status.text = "\(self.attempt.endpoint.username)@\(self.attempt.endpoint.host)"
-                    self.keyboardButton.isEnabled = true
                     if self.presentedViewController == nil { self.terminal.becomeFirstResponder() }
                 }, output: { self.terminal.feed(byteArray: $0) })
                 if !Task.isCancelled { finished(nil) }
@@ -236,15 +199,22 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
         terminal.resignFirstResponder()
     }
 
-    private func headerButton(_ symbol: String, label: String, action: @escaping () -> Void) -> UIButton {
-        let button = UIButton(type: .system)
-        button.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14)), for: .normal)
-        button.tintColor = .white
+    private func appendSessionControl(_ symbol: String, label: String, action: @escaping () -> Void) {
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(systemName: symbol)
+        configuration.preferredSymbolConfigurationForImage = .init(pointSize: 14)
+        configuration.contentInsets = .zero
+        configuration.baseForegroundColor = .white
+        let button = UIButton(configuration: configuration)
+        button.tag = -1
         button.accessibilityLabel = label
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
-        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        return button
+        appendBarButton(button)
+    }
+
+    private func appendBarButton(_ button: UIButton) {
+        bar.addArrangedSubview(button)
+        button.widthAnchor.constraint(equalTo: keyScroll.frameLayoutGuide.widthAnchor, multiplier: 1.0 / 7).isActive = true
     }
 
     private func refreshBar(offset: CGFloat? = nil) {
@@ -304,14 +274,27 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
             }
             button.titleLabel?.numberOfLines = 1
             button.addTarget(self, action: #selector(tapKey), for: .touchUpInside)
-            bar.addArrangedSubview(button)
-            button.widthAnchor.constraint(equalTo: keyScroll.frameLayoutGuide.widthAnchor, multiplier: 1.0 / 7).isActive = true
+            appendBarButton(button)
         }
-        if count < 7 {
+        if barState.showsSessionControls {
+            appendSessionControl("slider.horizontal.3", label: "Customize keys") { [weak self] in
+                self?.terminal.resignFirstResponder()
+                self?.editKeys()
+            }
+            appendSessionControl("keyboard.chevron.compact.down", label: "Hide keyboard") { [weak self] in
+                self?.terminal.resignFirstResponder()
+            }
+            appendSessionControl("xmark", label: "Disconnect") { [weak self] in
+                self?.stop()
+                self?.finished(nil)
+            }
+        }
+        let remainingSlots = 7 - bar.arrangedSubviews.count
+        if remainingSlots > 0 {
             let spacer = UIView()
             bar.addArrangedSubview(spacer)
             spacer.widthAnchor.constraint(equalTo: keyScroll.frameLayoutGuide.widthAnchor,
-                                          multiplier: Double(7 - count) / 7).isActive = true
+                                          multiplier: Double(remainingSlots) / 7).isActive = true
         }
         keyScroll.layoutIfNeeded()
         let maximum = max(0, keyScroll.contentSize.width - keyScroll.bounds.width)
@@ -344,7 +327,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     private func refreshModifiers() {
         guard !barState.choosingLevel else { return }
         let keys = levels[barState.level].keys
-        for case let button as UIButton in bar.arrangedSubviews {
+        for case let button as UIButton in bar.arrangedSubviews where keys.indices.contains(button.tag) {
             if let modifier = keys[button.tag].action.modifier { styleModifier(button, modifier: modifier) }
         }
     }

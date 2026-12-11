@@ -14,6 +14,8 @@ Swipe the row outside the arrow pad to reach `alt` just after `ctrl`. The arrow 
 
 The pinned level picker swaps the row for seven selectors. The six extra levels start empty. In **Keys**, name a level or add, edit, and delete any key. Choose **Combo** to send one modified key (for example Ctrl+Alt+C) or several key presses in order (for example Ctrl+A, then C).
 
+The terminal has no top bar. Scroll to the end of the first level for **Customize keys**, **Hide keyboard**, and **Disconnect**. Tap the terminal to show the keyboard again.
+
 ## Checks
 
 ```sh
