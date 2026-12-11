@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 import zipfile
 
 if __package__:
@@ -30,6 +31,17 @@ def build_local(build_number):
     return ROOT / "build/MyTerm.ipa"
 
 
+def wait_for_github_run(run_id):
+    command = ["gh", "run", "view", run_id, "--repo", REPO, "--json", "status"]
+    for attempt in range(11):
+        response = subprocess.run(command, capture_output=True, text=True)
+        if response.returncode == 0:
+            return
+        if "HTTP 404" not in response.stderr or attempt == 10:
+            raise ValueError(f"Could not read GitHub run {run_id}: {response.stderr.strip()}")
+        time.sleep(3)
+
+
 def download_github(destination, run_id):
     if not shutil.which("gh"):
         raise ValueError("Install the GitHub CLI (gh) and sign in with gh auth login.")
@@ -41,6 +53,7 @@ def download_github(destination, run_id):
         ))
         run_id = str(run["workflow_run_id"])
         print(f"Waiting for {run['html_url']}", flush=True)
+        wait_for_github_run(run_id)
         subprocess.run(["gh", "run", "watch", run_id, "--repo", REPO,
                         "--interval", "10", "--exit-status"], check=True)
     elif run_id == "latest":

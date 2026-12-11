@@ -4,7 +4,7 @@ from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import plistlib
-from subprocess import CalledProcessError
+from subprocess import CalledProcessError, CompletedProcess
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -123,8 +123,17 @@ class StandaloneSourceTests(unittest.TestCase):
                     return_value='{"workflow_run_id": 456, "html_url": "https://github.com/actions/runs/456"}',
                 ))
                 stack.enter_context(patch("scripts.publish_ipa.shutil.which", return_value="gh"))
+                stack.enter_context(patch("scripts.publish_ipa.time.sleep"))
+                probes = 0
 
-                def run(command, *, check):
+                def run(command, *, check=False, capture_output=False, text=False):
+                    nonlocal probes
+                    if command[2] == "view":
+                        self.assertTrue(capture_output and text)
+                        probes += 1
+                        if probes == 1:
+                            return CompletedProcess(command, 1, "", "HTTP 404: Not Found")
+                        return CompletedProcess(command, 0, '{"status":"queued"}', "")
                     self.assertTrue(check)
                     if command[2] == "watch":
                         self.assertIn("--exit-status", command)
@@ -141,7 +150,7 @@ class StandaloneSourceTests(unittest.TestCase):
                 publish_ipa(args)
             dispatch.assert_called_once()
             self.assertTrue(dispatch.call_args.args[0][2].endswith("/build-ios.yml/dispatches"))
-            expected = [["run", "watch", "456"]]
+            expected = [["run", "view", "456"]] * 2 + [["run", "watch", "456"]]
             if succeeds:
                 expected.append(["run", "download", "456"])
             self.assertEqual([call.args[0][1:4] for call in commands.call_args_list], expected)
