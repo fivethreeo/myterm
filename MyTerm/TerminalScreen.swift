@@ -12,17 +12,17 @@ struct ConnectionAttempt: Identifiable {
 struct TerminalScreen: UIViewControllerRepresentable {
     let attempt: ConnectionAttempt
     let levels: [KeyLevel]
-    let tmuxPrefix: KeyStroke
+    let prefixes: KeyPrefixes
     let editKeys: () -> Void
     let finished: (Error?) -> Void
 
     func makeUIViewController(context: Context) -> TerminalController {
-        TerminalController(attempt: attempt, levels: levels, tmuxPrefix: tmuxPrefix, editKeys: editKeys, finished: finished)
+        TerminalController(attempt: attempt, levels: levels, prefixes: prefixes, editKeys: editKeys, finished: finished)
     }
 
     func updateUIViewController(_ controller: TerminalController, context: Context) {
         controller.levels = levels
-        controller.tmuxPrefix = tmuxPrefix
+        controller.prefixes = prefixes
     }
 
     static func dismantleUIViewController(_ controller: TerminalController, coordinator: ()) {
@@ -48,7 +48,7 @@ private final class AccessoryTerminalView: TerminalView {
 
 @MainActor
 final class TerminalController: UIViewController, TerminalViewDelegate, UIGestureRecognizerDelegate {
-    var tmuxPrefix: KeyStroke
+    var prefixes: KeyPrefixes
     var levels: [KeyLevel] {
         didSet {
             guard oldValue != levels, isViewLoaded else { return }
@@ -89,11 +89,11 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
     private weak var arrowButton: UIButton?
     private var arrowRepeat: Task<Void, Never>?
 
-    init(attempt: ConnectionAttempt, levels: [KeyLevel], tmuxPrefix: KeyStroke, editKeys: @escaping () -> Void,
+    init(attempt: ConnectionAttempt, levels: [KeyLevel], prefixes: KeyPrefixes, editKeys: @escaping () -> Void,
          finished: @escaping (Error?) -> Void) {
         self.attempt = attempt
         self.levels = levels
-        self.tmuxPrefix = tmuxPrefix
+        self.prefixes = prefixes
         self.editKeys = editKeys
         self.finished = finished
         super.init(nibName: nil, bundle: nil)
@@ -531,7 +531,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
             refreshModifiers()
         } else if key.action != .arrows {
             sendStrokes(key.keyStrokes)
-            if key.action == .combo { showCombo(key.preview(tmuxPrefix: tmuxPrefix)) }
+            if key.action == .combo { showCombo(key.preview(prefixes: prefixes)) }
             if barState.returnToFirstLevel(after: key) {
                 dismissLevels()
                 refreshBarForLevelChange()
@@ -568,7 +568,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
 
     private func sendStrokes(_ strokes: [KeyStroke]) {
         let cursor = terminal.terminalInputStateSnapshot()?.applicationCursor ?? false
-        let payload = modifiers.encode(strokes, tmuxPrefix: tmuxPrefix, applicationCursor: cursor)
+        let payload = modifiers.encode(strokes, prefixes: prefixes, applicationCursor: cursor)
         if !payload.isEmpty { terminal.send(txt: payload) }
         refreshModifiers()
     }

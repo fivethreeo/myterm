@@ -14,7 +14,7 @@ The terminal targets 90 columns in portrait on an iPhone SE. Its keyboard shows 
 
 Swipe sideways on the row outside the arrow pad to reach more keys. Drag the arrow pad out from center for one step. Hold in that direction for one step every quarter second after a half-second pause, or return to center or lift your finger for another immediate step. Tap a modifier to apply it to the next key, or double-tap to lock it. Tap a locked modifier to turn it off.
 
-Swipe up on the key row outside the arrow pad to open the level chooser above it. The chooser overlays the terminal without resizing it and lists only levels with keys. Tap a level to switch, or tap outside the chooser on the terminal to dismiss it. The six extra levels start empty. In **Keys**, name a level or add, edit, and delete any key. The key editor records presses in order. With the iPhone keyboard, tap the editor's **Ctrl**, **Alt**, or **Shift** before typing the next key. With an external keyboard, press the chord directly. For example, record Ctrl+Alt+C as one press, or Ctrl+A then C as two.
+Swipe up on the key row outside the arrow pad to open the left-aligned level chooser above it. The chooser overlays the terminal without resizing it and lists only levels with keys. Tap a level to switch, or tap outside the chooser on the terminal to dismiss it. In **Keys**, name a level or add, edit, and delete any key. Use **Button name (optional)** to give a key or combo a custom label. The key editor records presses in order. With the iPhone keyboard, tap the editor's **Ctrl**, **Alt**, or **Shift** before typing the next key. With an external keyboard, press the chord directly. For example, record Ctrl+Alt+C as one press, or Ctrl+A then C as two.
 
 Use **Clear combo** to re-record just the button you are editing, without deleting it. To change the order, tap **Reorder** for keys or **Reorder levels** for levels, drag the handles, then tap **Done** to save.
 
@@ -24,7 +24,9 @@ When you tap a combo, its sequence appears in the upper-left corner of the termi
 
 Enable **Return to first level after tap** on a key or combo to switch back to level 1 after sending it, even if level 1 has no keys. The option is off by default.
 
-Tap **tmux** in the recorder to add a prefix step to a combo. To change it from `C-b`, open **Keys → tmux prefix** and record one key or chord with the same editor. Changing it updates all saved tmux steps without re-recording; literal chords such as Ctrl+B stay unchanged.
+**Windows** starts with named shortcuts for next, previous, last, list, and new tmux windows. **Buffers** starts with next, previous, first, last, and list for Vim buffers. Each button sends its prefix, a colon command, and Return. The other four levels start empty.
+
+Tap **tmux** or **vim** in the recorder to add a prefix step to a combo. In **Keys → Prefixes**, record one key or chord to change either prefix. The defaults are `C-b` for tmux and `Esc` for Vim. Changes apply to saved prefix steps without re-recording; literal chords stay unchanged.
 
 The terminal has no top bar. Scroll to the end of level 1 for **Customize keys**, **Set up SSH key**, **Hide keyboard**, and **Disconnect**. If level 1 has no keys, these controls are also available on the first level that has keys. Tap the terminal to show the keyboard again.
 

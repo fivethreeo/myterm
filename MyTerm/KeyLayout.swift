@@ -7,7 +7,7 @@ enum KeyAction: String, Codable, CaseIterable {
     case escape = "Esc", shiftTab = "⇤", pageUp = "PgUp", pageDown = "PgDn"
     case insert = "Ins", delete = "Del", backspace = "⌫", enter = "↵"
     case interrupt = "^C", eof = "^D", suspend = "^Z"
-    case tmuxPrefix = "tmux"
+    case tmuxPrefix = "tmux", vimPrefix = "vim"
     case slash = "/", dash = "-", pipe = "|", tilde = "~", backtick = "`"
     case f1 = "F1", f2 = "F2", f3 = "F3", f4 = "F4", f5 = "F5", f6 = "F6"
     case f7 = "F7", f8 = "F8", f9 = "F9", f10 = "F10", f11 = "F11", f12 = "F12"
@@ -28,6 +28,7 @@ enum KeyAction: String, Codable, CaseIterable {
         case .eof: "Control-D"
         case .suspend: "Control-Z"
         case .tmuxPrefix: "tmux prefix"
+        case .vimPrefix: "Vim prefix"
         default: rawValue
         }
     }
@@ -60,7 +61,8 @@ enum KeyAction: String, Codable, CaseIterable {
         case .f11: "\u{1B}[23~"
         case .f12: "\u{1B}[24~"
         case .colon, .slash, .dash, .pipe, .tilde, .backtick: rawValue
-        case .control, .alt, .shift, .combo, .arrows, .up, .down, .left, .right, .home, .end, .text, .tmuxPrefix: nil
+        case .control, .alt, .shift, .combo, .arrows, .up, .down, .left, .right, .home, .end, .text,
+             .tmuxPrefix, .vimPrefix: nil
         }
     }
 
@@ -90,9 +92,9 @@ struct KeyBinding: Codable, Equatable {
         return action.rawValue.lowercased()
     }
 
-    func preview(tmuxPrefix: KeyStroke? = nil) -> String {
+    func preview(prefixes: KeyPrefixes? = nil) -> String {
         keyStrokes.map { stroke in
-            (stroke.action == .tmuxPrefix ? tmuxPrefix ?? stroke : stroke).displayName
+            (prefixes?.resolve(stroke.action) ?? stroke).displayName
         }.joined(separator: " → ")
     }
 
@@ -154,12 +156,12 @@ struct ModifierLatch {
         return current
     }
 
-    mutating func encode(_ strokes: [KeyStroke], tmuxPrefix: KeyStroke, applicationCursor: Bool = false) -> String {
+    mutating func encode(_ strokes: [KeyStroke], prefixes: KeyPrefixes, applicationCursor: Bool = false) -> String {
         guard strokes.contains(where: { $0.action != .text || !$0.text.isEmpty }) else { return "" }
         var firstKey = true
         return strokes.map { stroke in
-            if stroke.action == .tmuxPrefix {
-                return tmuxPrefix.encode(applicationCursor: applicationCursor)
+            if let prefix = prefixes.resolve(stroke.action) {
+                return prefix.encode(applicationCursor: applicationCursor)
             }
             let latched = firstKey ? consume() : locked
             firstKey = false
@@ -247,15 +249,41 @@ struct KeyStroke: Codable, Equatable {
     }
 }
 
-enum TmuxPrefix {
-    static let defaultNotation = "C-b"
-    static let defaultStroke = KeyStroke(text: "b", modifiers: .control)
+struct KeyPrefixes {
+    var tmux = PrefixKind.tmux.defaultStroke
+    var vim = PrefixKind.vim.defaultStroke
 
-    static func restore(_ stored: String) -> KeyStroke {
-        if let stroke = try? JSONDecoder().decode(KeyStroke.self, from: Data(stored.utf8)), isValid(stroke) {
+    subscript(kind: PrefixKind) -> KeyStroke {
+        get { kind == .tmux ? tmux : vim }
+        set {
+            if kind == .tmux { tmux = newValue } else { vim = newValue }
+        }
+    }
+
+    func resolve(_ action: KeyAction) -> KeyStroke? {
+        switch action {
+        case .tmuxPrefix: tmux
+        case .vimPrefix: vim
+        default: nil
+        }
+    }
+}
+
+enum PrefixKind: String, CaseIterable, Identifiable {
+    case tmux, vim
+
+    var id: Self { self }
+    var title: String { self == .tmux ? "tmux prefix" : "Vim prefix" }
+    var action: KeyAction { self == .tmux ? .tmuxPrefix : .vimPrefix }
+    var defaultStroke: KeyStroke {
+        self == .tmux ? KeyStroke(text: "b", modifiers: .control) : KeyStroke(action: .escape)
+    }
+
+    func restore(_ stored: String) -> KeyStroke {
+        if let stroke = try? JSONDecoder().decode(KeyStroke.self, from: Data(stored.utf8)), Self.isValid(stroke) {
             return stroke
         }
-        return parse(stored) ?? defaultStroke
+        return (self == .tmux ? Self.parseTmuxNotation(stored) : nil) ?? defaultStroke
     }
 
     static func isValid(_ stroke: KeyStroke) -> Bool {
@@ -275,7 +303,7 @@ enum TmuxPrefix {
         return KeyAction(rawValue: name).map { (name.lowercased(), $0) }
     })) { current, _ in current }
 
-    static func parse(_ notation: String) -> KeyStroke? {
+    static func parseTmuxNotation(_ notation: String) -> KeyStroke? {
         var key = notation.trimmingCharacters(in: .whitespacesAndNewlines)[...]
         var modifiers: KeyModifiers = []
         while let modifier: KeyModifiers = key.hasPrefix("C-") ? .control : key.hasPrefix("M-") ? .alt : nil {
@@ -316,17 +344,45 @@ struct KeyLevel: Codable, Equatable {
         .level("Extra", [.escape, .tab, .control, .arrows, .home, .end, .enter])
     ]
 
-    static let defaults: [Self] =
-        [.level("Shell", [.start, .colon, .tab, .arrows, .home, .end, .control, .alt])]
-        + (2...7).map { .level("\($0)", []) }
+    static let defaults: [Self] = [
+        .level("Shell", [.start, .colon, .tab, .arrows, .home, .end, .control, .alt]),
+        .commands("Windows", prefix: .tmuxPrefix, [
+            ("next", ":next"), ("prev", ":previous-window"), ("last", ":last-window"),
+            ("list", ":choose-tree -w"), ("new", ":new-window")
+        ]),
+        .commands("Buffers", prefix: .vimPrefix, [
+            ("next", ":bnext"), ("prev", ":bprevious"), ("first", ":bfirst"),
+            ("last", ":blast"), ("list", ":buffers")
+        ])
+    ] + (4...7).map { .level("\($0)", []) }
+
+    private struct SavedLevels: Codable {
+        var levels: [KeyLevel]
+    }
+
+    static func encode(_ levels: [Self]) throws -> Data {
+        try JSONEncoder().encode(SavedLevels(levels: levels))
+    }
 
     static func decode(_ data: Data) -> [Self] {
-        guard let levels = try? JSONDecoder().decode([Self].self, from: data),
+        let decoder = JSONDecoder()
+        if let saved = try? decoder.decode(SavedLevels.self, from: data), saved.levels.count == defaults.count {
+            return saved.levels
+        }
+        guard let levels = try? decoder.decode([Self].self, from: data),
               levels.count == defaults.count
         else { return defaults }
         return levels.enumerated().map { index, level in
-            level == legacyDefaults[index] ? defaults[index] : level
+            if level == legacyDefaults[index] { return defaults[index] }
+            if (index == 1 || index == 2), level == .level("\(index + 1)", []) { return defaults[index] }
+            return level
         }
+    }
+
+    private static func commands(_ name: String, prefix: KeyAction, _ commands: [(String, String)]) -> Self {
+        .init(name: name, keys: commands.map { label, command in
+            .recorded([.init(action: prefix), .init(text: command), .init(action: .enter)], label: label)
+        })
     }
 
     private static func level(_ name: String, _ actions: [KeyAction]) -> Self {

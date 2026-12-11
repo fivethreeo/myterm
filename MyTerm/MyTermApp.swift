@@ -36,7 +36,8 @@ private struct ConnectionView: View {
     @AppStorage("username") private var username = ""
     @AppStorage("port") private var port = "22"
     @AppStorage("keyLevels") private var savedLevels = Data()
-    @AppStorage("tmuxPrefix") private var tmuxPrefix = TmuxPrefix.defaultNotation
+    @AppStorage("tmuxPrefix") private var tmuxPrefix = "C-b"
+    @AppStorage("vimPrefix") private var vimPrefix = ""
     @State private var auth = Auth.password
     @State private var password = ""
     @State private var passphrase = ""
@@ -46,6 +47,10 @@ private struct ConnectionView: View {
     @State private var notice: Notice?
     @State private var showImporter = false
     @State private var showKeyEditor = false
+
+    private var prefixes: KeyPrefixes {
+        .init(tmux: PrefixKind.tmux.restore(tmuxPrefix), vim: PrefixKind.vim.restore(vimPrefix))
+    }
 
     private var endpoint: Endpoint? {
         let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,7 +66,7 @@ private struct ConnectionView: View {
         Group {
             if let attempt {
                 TerminalScreen(attempt: attempt, levels: KeyLevel.decode(savedLevels),
-                               tmuxPrefix: TmuxPrefix.restore(tmuxPrefix),
+                               prefixes: prefixes,
                                editKeys: { showKeyEditor = true },
                                finished: { finish(attempt, error: $0) })
                     .id(attempt.id)
@@ -72,9 +77,10 @@ private struct ConnectionView: View {
             }
         }
         .sheet(isPresented: $showKeyEditor) {
-            KeyEditor(levels: KeyLevel.decode(savedLevels), tmuxPrefix: TmuxPrefix.restore(tmuxPrefix)) { levels, prefix in
-                if let data = try? JSONEncoder().encode(levels) { savedLevels = data }
-                if let data = try? JSONEncoder().encode(prefix) { tmuxPrefix = String(decoding: data, as: UTF8.self) }
+            KeyEditor(levels: KeyLevel.decode(savedLevels), prefixes: prefixes) { levels, prefixes in
+                if let data = try? KeyLevel.encode(levels) { savedLevels = data }
+                if let data = try? JSONEncoder().encode(prefixes.tmux) { tmuxPrefix = String(decoding: data, as: UTF8.self) }
+                if let data = try? JSONEncoder().encode(prefixes.vim) { vimPrefix = String(decoding: data, as: UTF8.self) }
             }
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], onCompletion: importKey)
@@ -104,7 +110,7 @@ private struct ConnectionView: View {
                               try SavedSSHKey.remove(for: endpoint)
                               refreshSavedKey(for: endpoint)
                           } catch {
-                              notice = .error(error.localizedDescription)
+                              self.notice = .error(error.localizedDescription)
                           }
                       },
                       secondaryButton: .cancel())
@@ -247,19 +253,19 @@ private struct KeyEditor: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var levels: [EditableLevel]
-    @State private var tmuxPrefix: KeyStroke
-    @State private var editingTmuxPrefix = false
+    @State private var prefixes: KeyPrefixes
+    @State private var editingPrefix: PrefixKind?
     @State private var selected = 0
     @State private var draft: Draft?
     @State private var editMode: EditMode = .inactive
     @State private var reorderingLevels = false
-    let save: ([KeyLevel], KeyStroke) -> Void
+    let save: ([KeyLevel], KeyPrefixes) -> Void
 
-    init(levels: [KeyLevel], tmuxPrefix: KeyStroke, save: @escaping ([KeyLevel], KeyStroke) -> Void) {
+    init(levels: [KeyLevel], prefixes: KeyPrefixes, save: @escaping ([KeyLevel], KeyPrefixes) -> Void) {
         _levels = State(initialValue: levels.map { level in
             EditableLevel(name: level.name, keys: level.keys.map { EditableKey(binding: $0) })
         })
-        _tmuxPrefix = State(initialValue: tmuxPrefix)
+        _prefixes = State(initialValue: prefixes)
         self.save = save
     }
 
@@ -272,16 +278,18 @@ private struct KeyEditor: View {
                     levelPickerSection
                     keysSection
                     Section {
-                        Button {
-                            editingTmuxPrefix = true
-                        } label: {
-                            LabeledContent("tmux prefix", value: tmuxPrefix.displayName)
+                        ForEach(PrefixKind.allCases) { kind in
+                            Button {
+                                editingPrefix = kind
+                            } label: {
+                                LabeledContent(kind.title, value: prefixes[kind].displayName)
+                            }
+                            .disabled(editMode.isEditing)
                         }
-                        .disabled(editMode.isEditing)
                     } header: {
-                        Text("tmux")
+                        Text("Prefixes")
                     } footer: {
-                        Text("All tmux steps use this prefix. The default is C-b.")
+                        Text("Saved tmux and Vim steps use the current prefixes.")
                     }
                 }
             }
@@ -293,7 +301,7 @@ private struct KeyEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        save(levels.map { KeyLevel(name: $0.name, keys: $0.keys.map(\.binding)) }, tmuxPrefix)
+                        save(levels.map { KeyLevel(name: $0.name, keys: $0.keys.map(\.binding)) }, prefixes)
                         dismiss()
                     }
                 }
@@ -311,8 +319,8 @@ private struct KeyEditor: View {
                     levels[draft.level].keys.removeAll { $0.id == draft.keyID }
                 }
             }
-            .sheet(isPresented: $editingTmuxPrefix) {
-                KeyBindingEditor(prefix: tmuxPrefix) { tmuxPrefix = $0 }
+            .sheet(item: $editingPrefix) { kind in
+                KeyBindingEditor(prefix: prefixes[kind], kind: kind) { prefixes[kind] = $0 }
             }
         }
     }
@@ -416,12 +424,12 @@ private struct KeyEditor: View {
 private struct KeyBindingEditor: View {
     private enum Purpose {
         case binding(isNew: Bool, save: (KeyBinding) -> Void, delete: () -> Void)
-        case tmuxPrefix(save: (KeyStroke) -> Void)
+        case prefix(PrefixKind, save: (KeyStroke) -> Void)
 
         var title: String {
             switch self {
             case .binding(let isNew, _, _): isNew ? "Add key" : "Edit key"
-            case .tmuxPrefix: "tmux prefix"
+            case .prefix(let kind, _): kind.title
             }
         }
     }
@@ -448,15 +456,15 @@ private struct KeyBindingEditor: View {
         purpose = .binding(isNew: isNew, save: save, delete: delete)
     }
 
-    init(prefix: KeyStroke, save: @escaping (KeyStroke) -> Void) {
+    init(prefix: KeyStroke, kind: PrefixKind, save: @escaping (KeyStroke) -> Void) {
         _label = State(initialValue: "")
         _strokes = State(initialValue: [prefix])
         _returnToFirstLevel = State(initialValue: false)
-        purpose = .tmuxPrefix(save: save)
+        purpose = .prefix(kind, save: save)
     }
 
-    private var isTmuxPrefix: Bool {
-        if case .tmuxPrefix = purpose { return true }
+    private var isPrefix: Bool {
+        if case .prefix = purpose { return true }
         return false
     }
 
@@ -478,7 +486,7 @@ private struct KeyBindingEditor: View {
                                 .accessibilityLabel("Add typed text")
                             Button("Cancel typing", systemImage: "xmark.circle", action: closeTextEntry)
                                 .labelStyle(.iconOnly)
-                        } else if !isTmuxPrefix {
+                        } else if !isPrefix {
                             Button("Type text") { isTypingText = true }
                                 .fixedSize()
                         }
@@ -488,12 +496,12 @@ private struct KeyBindingEditor: View {
                         .foregroundStyle(strokes.isEmpty ? .secondary : .primary)
                         .lineLimit(2)
                         .truncationMode(.head)
-                        .accessibilityLabel("\(isTmuxPrefix ? "Recorded prefix" : "Recorded combo"): \(strokes.map(\.displayName).joined(separator: ", "))")
+                        .accessibilityLabel("\(isPrefix ? "Recorded prefix" : "Recorded combo"): \(strokes.map(\.displayName).joined(separator: ", "))")
                     HStack {
                         Button("Undo last") { _ = strokes.popLast() }
                             .disabled(strokes.isEmpty || isTypingText)
                         Spacer()
-                        Button(isTmuxPrefix ? "Clear prefix" : "Clear combo", role: .destructive) {
+                        Button(isPrefix ? "Clear prefix" : "Clear combo", role: .destructive) {
                             strokes.removeAll()
                             armed = []
                         }
@@ -508,10 +516,12 @@ private struct KeyBindingEditor: View {
                     .disabled(isTypingText)
                     ScrollView(.horizontal) {
                         HStack {
-                            if !isTmuxPrefix {
-                                Button("tmux") { appendStroke(.init(action: .tmuxPrefix)) }
-                                    .buttonStyle(.bordered)
-                                    .accessibilityLabel("Insert tmux prefix")
+                            if !isPrefix {
+                                ForEach(PrefixKind.allCases) { kind in
+                                    Button(kind.rawValue) { appendStroke(.init(action: kind.action)) }
+                                        .buttonStyle(.bordered)
+                                        .accessibilityLabel("Insert \(kind.title)")
+                                }
                             }
                             ForEach(Self.specialKeys, id: \.self) { action in
                                 Button(action.rawValue) { record(.init(action: action)) }
@@ -522,15 +532,15 @@ private struct KeyBindingEditor: View {
                         }
                     }
                 } header: {
-                    Text(isTmuxPrefix ? "Record one key or chord" : "Record keys")
+                    Text(isPrefix ? "Record one key or chord" : "Record keys")
                 } footer: {
-                    Text(isTmuxPrefix
+                    Text(isPrefix
                          ? "A new key or chord replaces the current prefix. On the iPhone keyboard, tap a modifier before typing its key."
                          : "Press keys in order. On the iPhone keyboard, tap a modifier before typing its key. Swipe for more special keys.")
                 }
                 if case .binding(let isNew, _, let delete) = purpose {
                     Section {
-                        TextField("Label (optional)", text: $label)
+                        TextField("Button name (optional)", text: $label)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         Toggle("Return to first level after tap", isOn: $returnToFirstLevel)
@@ -570,7 +580,7 @@ private struct KeyBindingEditor: View {
                             var binding = KeyBinding.recorded(strokes, label: label)
                             binding.returnToFirstLevel = canReturnToFirstLevel && returnToFirstLevel ? true : nil
                             save(binding)
-                        case .tmuxPrefix(let save):
+                        case .prefix(_, let save):
                             guard let prefix = strokes.first else { return }
                             save(prefix)
                         }
@@ -602,8 +612,8 @@ private struct KeyBindingEditor: View {
     }
 
     private func appendStroke(_ stroke: KeyStroke) {
-        if isTmuxPrefix {
-            if TmuxPrefix.isValid(stroke) { strokes = [stroke] }
+        if isPrefix {
+            if PrefixKind.isValid(stroke) { strokes = [stroke] }
             return
         }
         if let action = strokes.first?.action, action == .arrows || action.modifier != nil {
