@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from functools import partial
 from http.server import ThreadingHTTPServer
 import json
@@ -6,11 +7,13 @@ import plistlib
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 import zipfile
 
 from scripts.make_sidestore_source import SOURCE_ID, publish
+from scripts.publish_ipa import ARTIFACT, main as publish_ipa
 from scripts.publish_to_webeasy import BUNDLE_ID, ICON
 from scripts.serve_sidestore_source import SourceHandler
 
@@ -76,3 +79,34 @@ class StandaloneSourceTests(unittest.TestCase):
             publish(self.store, self.ipa, "http://127.0.0.1:8000/source.json")
         self.assertEqual(catalog.read_bytes(), original)
         self.assertFalse((self.store / "myterm.png").exists())
+
+    def test_builds_locally_and_refuses_older_github_artifact(self):
+        source_url = "http://127.0.0.1:8000/source.json"
+        args = ["--store-dir", str(self.store), "--source-url", source_url]
+        self.build("10")
+        with patch("scripts.publish_ipa.build_local", return_value=self.ipa) as build:
+            publish_ipa(args + ["--build-number", "10"])
+            build.assert_called_once_with("10")
+        catalog = self.store / "source.json"
+        before = catalog.read_bytes()
+        self.build("9")
+
+        def download(command, *, check):
+            self.assertTrue(check)
+            self.assertEqual(command[1:4], ["run", "download", "123"])
+            self.assertIn(ARTIFACT, command)
+            destination = command[command.index("--dir") + 1]
+            (destination / "MyTerm.ipa").write_bytes(self.ipa.read_bytes())
+
+        with ExitStack() as stack:
+            stack.enter_context(patch("scripts.publish_ipa.shutil.which", return_value="gh"))
+            runs = stack.enter_context(patch("scripts.publish_ipa.subprocess.check_output",
+                                             return_value='[{"databaseId": 123}]'))
+            stack.enter_context(patch("scripts.publish_ipa.subprocess.run", side_effect=download))
+            stderr = stack.enter_context(patch("sys.stderr"))
+            result = stack.enter_context(self.assertRaises(SystemExit))
+            publish_ipa(args + ["--github"])
+        self.assertEqual(result.exception.code, 1)
+        self.assertIn("--status", runs.call_args.args[0])
+        self.assertIn("newer MyTerm IPA", "".join(call.args[0] for call in stderr.write.call_args_list))
+        self.assertEqual(catalog.read_bytes(), before)

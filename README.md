@@ -6,7 +6,7 @@ MyTerm is a compact SSH terminal for iPhone (iOS 17+).
 - Targets 90 columns in portrait on an iPhone SE.
 - One scrollable key row, with customizable tmux and Vim shortcuts.
 
-**Install:** Get the IPA from [GitHub Actions](https://github.com/fivethreeo/myterm/actions/workflows/build-ios.yml). See the [SideStore guide](docs/sidestore.md) to install it or host your own source.
+**Install:** Build the IPA locally (preferred) or get one from [GitHub Actions](https://github.com/fivethreeo/myterm/actions/workflows/build-ios.yml). See the [SideStore guide](docs/sidestore.md).
 
 ## Connecting and managing keys
 

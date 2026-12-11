@@ -45,7 +45,7 @@ def source_base_url(source_url):
     return source_url.removesuffix("/source.json")
 
 
-def publish_app(store, ipa, source, original):
+def publish_app(store, ipa, source, original, *, prevent_downgrade=False):
     source_path = store / "source.json"
     source_url = source["sourceURL"]
     base_url = source_base_url(source_url)
@@ -89,8 +89,12 @@ def publish_app(store, ipa, source, original):
     apps = source["apps"]
     for index, item in enumerate(apps):
         if item["bundleIdentifier"] == BUNDLE_ID:
-            if item.get("versions") and item["versions"][0].get("downloadURL") == app["versions"][0]["downloadURL"]:
-                app["versions"][0]["date"] = item["versions"][0]["date"]
+            if item.get("versions"):
+                current = item["versions"][0]
+                if prevent_downgrade and version_order(current) > version_order(app["versions"][0]):
+                    raise ValueError(f"The source already has a newer MyTerm IPA (build {current.get('buildVersion', 'unknown')}).")
+                if current.get("downloadURL") == app["versions"][0]["downloadURL"]:
+                    app["versions"][0]["date"] = current["date"]
             apps[index] = app
             break
     else:
@@ -109,6 +113,16 @@ def publish_app(store, ipa, source, original):
     return source_url
 
 
+def version_order(metadata):
+    def components(value):
+        if not isinstance(value, str) or not VERSION.fullmatch(value):
+            return ()
+        parts = tuple(map(int, value.split(".")))
+        return parts + (0,) * (3 - len(parts))
+
+    return components(metadata.get("version")), components(metadata.get("buildVersion"))
+
+
 def read_existing_source(path):
     try:
         return path.read_bytes()
@@ -116,14 +130,14 @@ def read_existing_source(path):
         return None
 
 
-def publish(store, ipa):
+def publish(store, ipa, *, prevent_downgrade=False):
     original = (store / "source.json").read_bytes()
     source = json.loads(original)
     if source.get("identifier") != "no.webeasy.store":
         raise ValueError("This is not a Webeasy source.")
     if not any(item["bundleIdentifier"] == "no.webeasy.app" for item in source["apps"]):
         raise ValueError("The source does not contain Webeasy.")
-    return publish_app(store, ipa, source, original)
+    return publish_app(store, ipa, source, original, prevent_downgrade=prevent_downgrade)
 
 
 if __name__ == "__main__":

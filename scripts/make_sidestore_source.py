@@ -15,7 +15,7 @@ else:
 SOURCE_ID = f"{BUNDLE_ID}.source"
 
 
-def publish(store, ipa, source_url):
+def publish(store, ipa, source_url, *, prevent_downgrade=False):
     base_url = source_base_url(source_url)
     original = read_existing_source(store / "source.json")
     if original is None:
@@ -26,7 +26,7 @@ def publish(store, ipa, source_url):
             raise ValueError("This directory already contains a different source.")
     source.update(sourceURL=source_url, iconURL=f"{base_url}/myterm.png")
     store.mkdir(parents=True, exist_ok=True)
-    return publish_app(store, ipa, source, original)
+    return publish_app(store, ipa, source, original, prevent_downgrade=prevent_downgrade)
 
 
 if __name__ == "__main__":
