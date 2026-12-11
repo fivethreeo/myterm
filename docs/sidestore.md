@@ -40,6 +40,8 @@ Open `http://192.168.1.50:8000/source.json` in Safari on the phone. If it loads,
 
 ## Publish a GitHub build instead
 
-Install `gh` and run `gh auth login`. Replace `--build-number 1` with `--github` to download the latest successful build on `main`, or use `--github RUN_ID` to pick one. This does not start a build.
+Install `gh` and run `gh auth login`. Replace `--build-number 1` with `--github` to start a build on `main`. The script waits for that run and publishes its IPA only if the build succeeds.
+
+To publish without starting a build, use `--github latest` or `--github RUN_ID`.
 
 Already have an IPA? Use `make_sidestore_source.py` with `--ipa`, `--store-dir`, and `--source-url`.

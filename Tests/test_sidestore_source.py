@@ -4,6 +4,7 @@ from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import plistlib
+from subprocess import CalledProcessError
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -105,8 +106,45 @@ class StandaloneSourceTests(unittest.TestCase):
             stack.enter_context(patch("scripts.publish_ipa.subprocess.run", side_effect=download))
             stderr = stack.enter_context(patch("sys.stderr"))
             result = stack.enter_context(self.assertRaises(SystemExit))
-            publish_ipa(args + ["--github"])
+            publish_ipa(args + ["--github", "latest"])
         self.assertEqual(result.exception.code, 1)
         self.assertIn("--status", runs.call_args.args[0])
         self.assertIn("newer MyTerm IPA", "".join(call.args[0] for call in stderr.write.call_args_list))
         self.assertEqual(catalog.read_bytes(), before)
+
+    def test_waits_for_dispatched_run_and_publishes_only_on_success(self):
+        source_url = "http://127.0.0.1:8000/source.json"
+        args = ["--store-dir", str(self.store), "--source-url", source_url, "--github"]
+        self.build("11")
+        for succeeds in (False, True):
+            with self.subTest(succeeds=succeeds), ExitStack() as stack:
+                dispatch = stack.enter_context(patch(
+                    "scripts.publish_ipa.subprocess.check_output",
+                    return_value='{"workflow_run_id": 456, "html_url": "https://github.com/actions/runs/456"}',
+                ))
+                stack.enter_context(patch("scripts.publish_ipa.shutil.which", return_value="gh"))
+
+                def run(command, *, check):
+                    self.assertTrue(check)
+                    if command[2] == "watch":
+                        self.assertIn("--exit-status", command)
+                        if not succeeds:
+                            raise CalledProcessError(1, command)
+                    else:
+                        destination = command[command.index("--dir") + 1]
+                        (destination / "MyTerm.ipa").write_bytes(self.ipa.read_bytes())
+
+                commands = stack.enter_context(patch("scripts.publish_ipa.subprocess.run", side_effect=run))
+                if not succeeds:
+                    stack.enter_context(patch("sys.stderr"))
+                    stack.enter_context(self.assertRaises(SystemExit))
+                publish_ipa(args)
+            dispatch.assert_called_once()
+            self.assertTrue(dispatch.call_args.args[0][2].endswith("/build-ios.yml/dispatches"))
+            expected = [["run", "watch", "456"]]
+            if succeeds:
+                expected.append(["run", "download", "456"])
+            self.assertEqual([call.args[0][1:4] for call in commands.call_args_list], expected)
+            self.assertEqual((self.store / "source.json").exists(), succeeds)
+        catalog = json.loads((self.store / "source.json").read_bytes())
+        self.assertEqual(catalog["apps"][0]["versions"][0]["buildVersion"], "11")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build locally (preferred) or download a GitHub-built IPA and publish MyTerm."""
+"""Build locally (preferred) or use a GitHub build to publish MyTerm."""
 
 import argparse
 import json
@@ -25,7 +25,7 @@ ARTIFACT = "myterm-ios-sidestore-ipa"
 
 def build_local(build_number):
     if not shutil.which("xcodebuild"):
-        raise ValueError("Local builds require Xcode. Use --github to download an existing build instead.")
+        raise ValueError("Local builds require Xcode. Use --github to build on GitHub instead.")
     subprocess.run(["sh", ROOT / "scripts/build_ipa.sh", build_number], cwd=ROOT, check=True)
     return ROOT / "build/MyTerm.ipa"
 
@@ -34,6 +34,16 @@ def download_github(destination, run_id):
     if not shutil.which("gh"):
         raise ValueError("Install the GitHub CLI (gh) and sign in with gh auth login.")
     if run_id is None:
+        run = json.loads(subprocess.check_output(
+            ["gh", "api", f"repos/{REPO}/actions/workflows/{WORKFLOW}/dispatches",
+             "-H", "X-GitHub-Api-Version: 2026-03-10", "-f", "ref=main"],
+            text=True,
+        ))
+        run_id = str(run["workflow_run_id"])
+        print(f"Waiting for {run['html_url']}", flush=True)
+        subprocess.run(["gh", "run", "watch", run_id, "--repo", REPO,
+                        "--interval", "10", "--exit-status"], check=True)
+    elif run_id == "latest":
         runs = json.loads(subprocess.check_output(
             ["gh", "run", "list", "--repo", REPO, "--workflow", WORKFLOW, "--branch", "main",
              "--status", "success", "--limit", "1", "--json", "databaseId"],
@@ -66,10 +76,10 @@ def main(argv=None):
     target.add_argument("--webeasy", action="store_true", help="Update an existing WebEasy source")
     build = parser.add_mutually_exclusive_group(required=True)
     build.add_argument("--build-number", help="Build locally with this build number (preferred)")
-    build.add_argument("--github", nargs="?", const="", metavar="RUN_ID",
-                       help="Download the latest successful build on main, or use RUN_ID")
+    build.add_argument("--github", nargs="?", const="", metavar="latest|RUN_ID",
+                       help="Start a build on main and wait, or reuse latest or RUN_ID")
     args = parser.parse_args(argv)
-    number = args.build_number if args.github is None else args.github
+    number = args.build_number if args.github in (None, "latest") else args.github
     if number and (not number.isascii() or not number.isdecimal() or not int(number)):
         parser.error("Build numbers and GitHub run IDs must be positive integers.")
     if args.build_number == "":
