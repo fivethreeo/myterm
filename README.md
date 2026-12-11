@@ -20,7 +20,7 @@ Use **Type text** beside the recorder to add a string as one step. For example, 
 
 The terminal has no top bar. Scroll to the end of the first level for **Customize keys**, **Hide keyboard**, and **Disconnect**. Tap the terminal to show the keyboard again.
 
-Double-tap the arrow pad to make swipes on the terminal send arrow keys instead of scrolling. Each step gives a light haptic tick. Double-tap the pad again or tap the pinned lock to restore normal scrolling.
+Double-tap the arrow pad to make swipes on the terminal send arrow keys instead of scrolling. Each step gives a light haptic tick, and the pad turns yellow while locked. Double-tap the pad again to restore normal scrolling. Button 8 always opens the level picker.
 
 ## Checks
 

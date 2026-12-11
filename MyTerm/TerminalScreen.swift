@@ -47,7 +47,13 @@ private final class AccessoryTerminalView: TerminalView {
 @MainActor
 final class TerminalController: UIViewController, TerminalViewDelegate {
     var levels: [KeyLevel] {
-        didSet { if oldValue != levels { refreshBar() } }
+        didSet {
+            guard oldValue != levels else { return }
+            if arrowSwipeLocked && !levels.contains(where: { $0.keys.contains { $0.action == .arrows } }) {
+                setArrowSwipeLock(false)
+            }
+            refreshBar()
+        }
     }
 
     private let attempt: ConnectionAttempt
@@ -324,22 +330,15 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     }
 
     @objc private func toggleLevels() {
-        if arrowSwipeLocked {
-            setArrowSwipeLock(false)
-            return
-        }
         if !barState.choosingLevel { offsetBeforePicker = keyScroll.contentOffset.x }
         barState.togglePicker()
         refreshBar(offset: barState.choosingLevel ? 0 : offsetBeforePicker)
     }
 
     private func updateLevelButton() {
-        levelButton.configuration?.image = UIImage(systemName:
-            arrowSwipeLocked ? "lock.fill" : barState.choosingLevel ? "xmark" : "square.stack")
-        levelButton.configuration?.baseForegroundColor = arrowSwipeLocked ? .systemYellow : .white
-        levelButton.accessibilityLabel = arrowSwipeLocked ? "Unlock swipe arrows"
-            : barState.choosingLevel ? "Cancel level selection" : "Choose key level"
-        levelButton.accessibilityValue = arrowSwipeLocked ? "Locked" : levels[barState.level].name
+        levelButton.configuration?.image = UIImage(systemName: barState.choosingLevel ? "xmark" : "square.stack")
+        levelButton.accessibilityLabel = barState.choosingLevel ? "Cancel level selection" : "Choose key level"
+        levelButton.accessibilityValue = levels[barState.level].name
     }
 
     @objc private func focusTerminal() {
@@ -354,7 +353,12 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
         arrowSwipeLocked = locked
         stopArrows()
         swipeSurface.isHidden = !locked
-        updateLevelButton()
+        guard !barState.choosingLevel else { return }
+        let keys = levels[barState.level].keys
+        for case let button as UIButton in bar.arrangedSubviews
+            where keys.indices.contains(button.tag) && keys[button.tag].action == .arrows {
+            styleArrow(button, direction: nil)
+        }
     }
 
     @objc private func tapKey(_ sender: UIButton) {
@@ -476,6 +480,8 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
         let showIcon = direction != nil || label.isEmpty
         button.configuration?.title = showIcon ? nil : label
         button.configuration?.image = showIcon ? UIImage(systemName: icon) : nil
+        button.configuration?.baseForegroundColor = arrowSwipeLocked ? .systemYellow : .white
+        button.accessibilityValue = arrowSwipeLocked ? "Swipe arrows locked" : "Swipe arrows off"
         button.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
             pointSize: direction == nil ? 20 : 29, weight: .semibold
         )
