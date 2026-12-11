@@ -14,9 +14,11 @@ Swipe the row outside the arrow pad to reach `alt` just after `ctrl`. Drag the a
 
 The pinned level picker swaps the row for seven selectors. The six extra levels start empty. In **Keys**, name a level or add, edit, and delete any key. The key editor records presses in order. With the iPhone keyboard, tap the editor's **Ctrl**, **Alt**, or **Shift** before typing the next key. With an external keyboard, press the chord directly. For example, record Ctrl+Alt+C as one press, or Ctrl+A then C as two.
 
-To change the order within a level, tap **Reorder**, drag the keys by their handles, then tap **Done** to save.
+Use **Clear combo** to re-record just the button you are editing, without deleting it. To change the order, tap **Reorder** for keys or **Reorder levels** for levels, drag the handles, then tap **Done** to save. Session controls stay on whichever level is first.
 
 The terminal has no top bar. Scroll to the end of the first level for **Customize keys**, **Hide keyboard**, and **Disconnect**. Tap the terminal to show the keyboard again.
+
+Double-tap the arrow pad to make swipes on the terminal send arrow keys instead of scrolling. Each step gives a light haptic tick. Double-tap the pad again or tap the pinned lock to restore normal scrolling.
 
 ## Checks
 

@@ -192,7 +192,8 @@ private struct KeyEditor: View {
         var binding: KeyBinding
     }
 
-    private struct EditableLevel {
+    private struct EditableLevel: Identifiable {
+        let id = UUID()
         var name: String
         var keys: [EditableKey]
     }
@@ -209,6 +210,7 @@ private struct KeyEditor: View {
     @State private var selected = 0
     @State private var draft: Draft?
     @State private var editMode: EditMode = .inactive
+    @State private var reorderingLevels = false
     let save: ([KeyLevel]) -> Void
 
     init(levels: [KeyLevel], save: @escaping ([KeyLevel]) -> Void) {
@@ -221,69 +223,11 @@ private struct KeyEditor: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    ScrollView(.horizontal) {
-                        HStack {
-                            ForEach(levels.indices, id: \.self) { index in
-                                Button {
-                                    editMode = .inactive
-                                    selected = index
-                                } label: {
-                                    Text("\(index + 1)")
-                                        .frame(minWidth: 32, minHeight: 34)
-                                        .background(selected == index ? Color.accentColor.opacity(0.18) : .clear,
-                                                    in: RoundedRectangle(cornerRadius: 8))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Level \(index + 1): \(levels[index].name)")
-                                .accessibilityAddTraits(selected == index ? [.isSelected] : [])
-                            }
-                        }
-                    }
-                    .accessibilityLabel("Level")
-                    TextField("Level name", text: $levels[selected].name)
-                } footer: {
-                    Text("Swipe for extra keys. Tap a modifier for the next key, or double-tap to lock it.")
-                }
-                Section {
-                    if levels[selected].keys.isEmpty { Text("No keys yet").foregroundStyle(.secondary) }
-                    ForEach(levels[selected].keys) { row in
-                        let key = row.binding
-                        Button {
-                            guard !editMode.isEditing else { return }
-                            draft = .init(level: selected, keyID: row.id, key: key)
-                        } label: {
-                            HStack {
-                                Text(key.displayLabel)
-                                Spacer()
-                                Text(key.preview).lineLimit(1).foregroundStyle(.secondary)
-                                if !editMode.isEditing {
-                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .tint(.primary)
-                    }
-                    .onDelete { levels[selected].keys.remove(atOffsets: $0) }
-                    .onMove { offsets, destination in
-                        levels[selected].keys.move(fromOffsets: offsets, toOffset: destination)
-                    }
-                    if !editMode.isEditing {
-                        Button("Add key", systemImage: "plus") {
-                            draft = .init(level: selected, keyID: nil, key: .init(action: .text))
-                        }
-                    }
-                } header: {
-                    HStack {
-                        Text("Keys")
-                        Spacer()
-                        if levels[selected].keys.count > 1 || editMode.isEditing {
-                            Button(editMode.isEditing ? "Finish reordering" : "Reorder") {
-                                withAnimation { editMode = editMode.isEditing ? .inactive : .active }
-                            }
-                            .textCase(nil)
-                        }
-                    }
+                if reorderingLevels {
+                    levelOrderSection
+                } else {
+                    levelPickerSection
+                    keysSection
                 }
             }
             .listStyle(.insetGrouped)
@@ -310,6 +254,101 @@ private struct KeyEditor: View {
                     }
                 } delete: {
                     levels[draft.level].keys.removeAll { $0.id == draft.keyID }
+                }
+            }
+        }
+    }
+
+    private var levelPickerSection: some View {
+        Section {
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(levels.indices, id: \.self) { index in
+                        Button {
+                            editMode = .inactive
+                            selected = index
+                        } label: {
+                            Text("\(index + 1)")
+                                .frame(minWidth: 32, minHeight: 34)
+                                .background(selected == index ? Color.accentColor.opacity(0.18) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Level \(index + 1): \(levels[index].name)")
+                        .accessibilityAddTraits(selected == index ? [.isSelected] : [])
+                    }
+                }
+            }
+            .accessibilityLabel("Level")
+            TextField("Level name", text: $levels[selected].name)
+            Button("Reorder levels") {
+                withAnimation {
+                    reorderingLevels = true
+                    editMode = .active
+                }
+            }
+        } footer: {
+            Text("Swipe for extra keys. Tap a modifier for the next key, or double-tap to lock it.")
+        }
+    }
+
+    private var keysSection: some View {
+        Section {
+            if levels[selected].keys.isEmpty { Text("No keys yet").foregroundStyle(.secondary) }
+            ForEach(levels[selected].keys) { row in
+                let key = row.binding
+                Button {
+                    guard !editMode.isEditing else { return }
+                    draft = .init(level: selected, keyID: row.id, key: key)
+                } label: {
+                    HStack {
+                        Text(key.displayLabel)
+                        Spacer()
+                        Text(key.preview).lineLimit(1).foregroundStyle(.secondary)
+                        if !editMode.isEditing {
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .tint(.primary)
+            }
+            .onDelete { levels[selected].keys.remove(atOffsets: $0) }
+            .onMove { offsets, destination in
+                levels[selected].keys.move(fromOffsets: offsets, toOffset: destination)
+            }
+            if !editMode.isEditing {
+                Button("Add key", systemImage: "plus") {
+                    draft = .init(level: selected, keyID: nil, key: .init(action: .text))
+                }
+            }
+        } header: {
+            HStack {
+                Text("Keys")
+                Spacer()
+                if levels[selected].keys.count > 1 || editMode.isEditing {
+                    Button(editMode.isEditing ? "Finish reordering" : "Reorder") {
+                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                    }
+                    .textCase(nil)
+                }
+            }
+        }
+    }
+
+    private var levelOrderSection: some View {
+        Section("Level order") {
+            ForEach(levels) { level in
+                Text(level.name.isEmpty ? "Unnamed level" : level.name)
+            }
+            .onMove { offsets, destination in
+                let selectedID = levels[selected].id
+                levels.move(fromOffsets: offsets, toOffset: destination)
+                selected = levels.firstIndex { $0.id == selectedID } ?? 0
+            }
+            Button("Finish reordering") {
+                withAnimation {
+                    editMode = .inactive
+                    reorderingLevels = false
                 }
             }
         }
@@ -350,6 +389,17 @@ private struct KeyBindingEditor: View {
                         .truncationMode(.head)
                         .accessibilityLabel("Recorded combo: \(strokes.map(\.displayName).joined(separator: ", "))")
                     HStack {
+                        Button("Undo last") { _ = strokes.popLast() }
+                            .disabled(strokes.isEmpty)
+                        Spacer()
+                        Button("Clear combo", role: .destructive) {
+                            strokes.removeAll()
+                            armed = []
+                        }
+                        .disabled(strokes.isEmpty && armed.isEmpty)
+                    }
+                    .buttonStyle(.borderless)
+                    HStack {
                         modifierButton("Ctrl", flag: .control)
                         modifierButton("Alt", flag: .alt)
                         modifierButton("Shift", flag: .shift)
@@ -369,16 +419,6 @@ private struct KeyBindingEditor: View {
                     Text("Press keys in order. On the iPhone keyboard, tap a modifier before typing its key. Swipe for more special keys.")
                 }
                 Section {
-                    HStack {
-                        Button("Undo last") { strokes.removeLast() }
-                        Spacer()
-                        Button("Clear", role: .destructive) {
-                            strokes.removeAll()
-                            armed = []
-                        }
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(strokes.isEmpty)
                     TextField("Label (optional)", text: $label)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -401,9 +441,9 @@ private struct KeyBindingEditor: View {
                         delete()
                         dismiss()
                     }
-                    .scrollDismissesKeyboard(.never)
                 }
             }
+            .scrollDismissesKeyboard(.never)
             .navigationTitle(isNew ? "Add key" : "Edit key")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

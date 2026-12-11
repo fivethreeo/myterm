@@ -55,6 +55,8 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     private let finished: (Error?) -> Void
     private let session = SSHSession()
     private let terminal = AccessoryTerminalView(frame: .zero)
+    private let swipeSurface = UIView()
+    private let arrowFeedback = UISelectionFeedbackGenerator()
     private let keyScroll = KeyScrollView()
     private let bar = UIStackView()
     private let levelButton = UIButton(configuration: .plain())
@@ -66,6 +68,8 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     private var modifiers = ModifierLatch()
     private var offsetBeforePicker: CGFloat = 0
     private var arrowPad = ArrowPad()
+    private var arrowSwipeLocked = false
+    private weak var activeArrowGesture: UIPanGestureRecognizer?
     private weak var arrowButton: UIButton?
     private var arrowRepeat: Task<Void, Never>?
 
@@ -136,12 +140,21 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
 
         terminal.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(terminal)
+        swipeSurface.translatesAutoresizingMaskIntoConstraints = false
+        swipeSurface.isHidden = true
+        swipeSurface.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragArrows)))
+        swipeSurface.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(focusTerminal)))
+        view.addSubview(swipeSurface)
         let safe = view.safeAreaLayoutGuide
         widthConstraint = terminal.widthAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             terminal.topAnchor.constraint(equalTo: safe.topAnchor),
             terminal.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             terminal.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            swipeSurface.topAnchor.constraint(equalTo: terminal.topAnchor),
+            swipeSurface.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            swipeSurface.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            swipeSurface.bottomAnchor.constraint(equalTo: terminal.bottomAnchor),
             widthConstraint
         ])
     }
@@ -221,9 +234,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
         let offset = offset ?? keyScroll.contentOffset.x
         stopArrows()
         for item in bar.arrangedSubviews { item.removeFromSuperview() }
-        levelButton.configuration?.image = UIImage(systemName: barState.choosingLevel ? "xmark" : "square.stack")
-        levelButton.accessibilityLabel = barState.choosingLevel ? "Cancel level selection" : "Choose key level"
-        levelButton.accessibilityValue = levels[barState.level].name
+        updateLevelButton()
         keyScroll.isScrollEnabled = !barState.choosingLevel
         let count = barState.choosingLevel ? levels.count : levels[barState.level].keys.count
         for slot in 0..<count {
@@ -264,12 +275,23 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
                     let drag = UIPanGestureRecognizer(target: self, action: #selector(dragArrows))
                     button.addGestureRecognizer(drag)
                     keyScroll.panGestureRecognizer.require(toFail: drag)
+                    let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapArrowPad))
+                    doubleTap.numberOfTapsRequired = 2
+                    button.addGestureRecognizer(doubleTap)
+                    button.accessibilityHint = "Drag for arrows. Double-tap to toggle swipe arrows."
                     button.accessibilityCustomActions = ArrowDirection.allCases.map { direction in
                         UIAccessibilityCustomAction(name: direction.rawValue.capitalized) { [weak self] _ in
                             self?.sendArrow(direction)
                             return self != nil
                         }
                     }
+                    button.accessibilityCustomActions?.append(
+                        UIAccessibilityCustomAction(name: "Toggle swipe arrows") { [weak self] _ in
+                            guard let self else { return false }
+                            self.setArrowSwipeLock(!self.arrowSwipeLocked)
+                            return true
+                        }
+                    )
                 }
             }
             button.titleLabel?.numberOfLines = 1
@@ -302,9 +324,37 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     }
 
     @objc private func toggleLevels() {
+        if arrowSwipeLocked {
+            setArrowSwipeLock(false)
+            return
+        }
         if !barState.choosingLevel { offsetBeforePicker = keyScroll.contentOffset.x }
         barState.togglePicker()
         refreshBar(offset: barState.choosingLevel ? 0 : offsetBeforePicker)
+    }
+
+    private func updateLevelButton() {
+        levelButton.configuration?.image = UIImage(systemName:
+            arrowSwipeLocked ? "lock.fill" : barState.choosingLevel ? "xmark" : "square.stack")
+        levelButton.configuration?.baseForegroundColor = arrowSwipeLocked ? .systemYellow : .white
+        levelButton.accessibilityLabel = arrowSwipeLocked ? "Unlock swipe arrows"
+            : barState.choosingLevel ? "Cancel level selection" : "Choose key level"
+        levelButton.accessibilityValue = arrowSwipeLocked ? "Locked" : levels[barState.level].name
+    }
+
+    @objc private func focusTerminal() {
+        terminal.becomeFirstResponder()
+    }
+
+    @objc private func doubleTapArrowPad() {
+        setArrowSwipeLock(!arrowSwipeLocked)
+    }
+
+    private func setArrowSwipeLock(_ locked: Bool) {
+        arrowSwipeLocked = locked
+        stopArrows()
+        swipeSurface.isHidden = !locked
+        updateLevelButton()
     }
 
     @objc private func tapKey(_ sender: UIButton) {
@@ -352,10 +402,16 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     }
 
     @objc private func dragArrows(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .began {
+            guard activeArrowGesture == nil else { return }
+            activeArrowGesture = gesture
+            arrowButton = gesture.view as? UIButton
+            arrowFeedback.prepare()
+        }
+        guard activeArrowGesture === gesture else { return }
         switch gesture.state {
         case .began, .changed, .ended:
-            arrowButton = gesture.view as? UIButton
-            let offset = gesture.translation(in: bar)
+            let offset = gesture.translation(in: view)
             let previous = arrowPad.direction
             let step = arrowPad.move(horizontal: Double(offset.x), vertical: Double(offset.y))
             if previous != arrowPad.direction, let arrowButton {
@@ -391,6 +447,8 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
     }
 
     private func sendArrow(_ direction: ArrowDirection) {
+        arrowFeedback.selectionChanged()
+        arrowFeedback.prepare()
         if !modifiers.active.isEmpty {
             sendStrokes([.init(action: direction.action)])
             return
@@ -405,6 +463,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate {
 
     private func stopArrows() {
         stopArrowRepeat()
+        activeArrowGesture = nil
         arrowPad = ArrowPad()
         if let arrowButton { styleArrow(arrowButton, direction: nil) }
         arrowButton = nil
