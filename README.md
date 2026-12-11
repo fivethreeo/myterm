@@ -72,12 +72,13 @@ printf '\033]52;c;%s\a' "$(printf 'Hello from SSH' | base64)"
 On the SSH host, add to `~/.tmux.conf`:
 
 ```tmux
-set -s set-clipboard external
-set -g allow-passthrough on
+set -s set-clipboard on
 set -g mode-keys vi
 ```
 
-Only enable passthrough in sessions you trust. If you also want `Ctrl-y` to copy the current tmux buffer to the host desktop, add this binding. It requires `xclip` and access to display `:0` on the SSH host:
+Use `on` for trusted sessions: it lets programs in tmux panes write to the clipboard. With `external`, only tmux's own copy mode can do that; Vim yanks and the shell test above won't reach MyTerm from inside tmux.
+
+If you also want `Ctrl-y` to copy the current tmux buffer to the host desktop, add this binding. It requires `xclip` and access to display `:0` on the SSH host:
 
 ```tmux
 bind -n C-y run-shell -b "tmux save-buffer - | DISPLAY=:0 xclip -in -selection clipboard" \; display-message "Copied tmux buffer to clipboard"
@@ -90,10 +91,6 @@ Reload with `tmux source-file ~/.tmux.conf`. To copy to the iPhone, open copy mo
 Install [vim-oscyank](https://github.com/ojroques/vim-oscyank) on the SSH host and add this to `~/.vimrc`. The hook sends the unnamed register to the iPhone after yanks, deletes, and changes. Inside tmux, it also updates the tmux paste buffer:
 
 ```vim
-if !empty($TMUX)
-  let g:oscyank_osc52 = "\ePtmux;\e\e]52;c;%s\x07\e\\"
-endif
-
 augroup YankToTmux
   autocmd!
   autocmd TextYankPost * if !empty($TMUX) | call system('tmux load-buffer -', @") | endif
