@@ -1,0 +1,38 @@
+name: Build iOS sideload app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test key bar behavior
+        run: |
+          swiftc MyTerm/KeyLayout.swift Tests/KeyLayoutChecks.swift -o "$RUNNER_TEMP/myterm-key-checks"
+          "$RUNNER_TEMP/myterm-key-checks"
+      - name: Build unsigned iPhone app
+        run: >-
+          xcodebuild -project MyTerm.xcodeproj -scheme MyTerm
+          -destination 'generic/platform=iOS' -sdk iphoneos -configuration Release
+          -derivedDataPath build -skipPackagePluginValidation
+          CODE_SIGNING_ALLOWED=NO "CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER" build
+      - name: Package unsigned IPA for SideStore or AltStore
+        run: |
+          mkdir -p build/ipa/Payload
+          ditto build/Build/Products/Release-iphoneos/MyTerm.app build/ipa/Payload/MyTerm.app
+          cd build/ipa
+          zip -qry ../MyTerm.ipa Payload
+          unzip -tq ../MyTerm.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: myterm-ios-sidestore-ipa
+          path: build/MyTerm.ipa
+          if-no-files-found: error

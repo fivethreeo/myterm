@@ -1,0 +1,23 @@
+# MyTerm
+
+A native iPhone SSH terminal. Open `MyTerm.xcodeproj` in Xcode 26 or newer, select the **MyTerm** scheme, and run on an iOS 17+ simulator or iPhone. For a physical device, choose your development team under **Signing & Capabilities** and set a unique bundle identifier.
+
+For sideloading without Xcode, open **Actions → Build iOS sideload app** on GitHub and download the `myterm-ios-sidestore-ipa` artifact from a successful run. Unzip it and open `MyTerm.ipa` in SideStore or AltStore. The IPA is unsigned; the sideloading tool signs it for your device.
+
+Enter the host, username, and port, then use a password or import an OpenSSH Ed25519 **private** key from Files. Passphrase-protected keys are supported. Verify the server's SHA-256 host fingerprint on first connection. If a subsequent key differs, MyTerm blocks the connection; only use **Forget trusted host key** after confirming a legitimate rotation. MyTerm does not save passwords, passphrases, or imported private keys to disk.
+
+The terminal targets 90 columns in portrait on an iPhone SE. Its keyboard shows seven keys and a pinned Levels button in one row. The first level starts with:
+
+`Ctrl-A` · `:` · `Tab` · `Drag arrows` · `Home` · `End` · `Ctrl` · `Levels`
+
+Drag the arrow pad in a direction and hold to repeat. **Ctrl** modifies the next typed character. Swipe the row outside the arrow pad to reach extra keys. **Levels** stays visible while you scroll and swaps the keys for seven selectors; choose one or tap the pinned button again to cancel. **Keys** lets you name levels, change bindings, and add keys, including literal text.
+
+## Checks
+
+```sh
+swiftc MyTerm/KeyLayout.swift Tests/KeyLayoutChecks.swift -o /tmp/myterm-key-checks
+/tmp/myterm-key-checks
+xcodebuild -project MyTerm.xcodeproj -scheme MyTerm -destination 'generic/platform=iOS Simulator' -skipPackagePluginValidation build
+```
+
+On an iPhone SE simulator, enable the software keyboard and run `stty size` in an SSH shell to check for 90 columns. Hide and show the keyboard to verify that the row count updates. Check a level switch, an arrow drag in an interactive editor, and one connection with each authentication method.
