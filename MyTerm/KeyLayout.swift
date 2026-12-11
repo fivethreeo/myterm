@@ -261,21 +261,27 @@ struct KeyLevel: Codable, Equatable {
 
 struct KeyBarState {
     private(set) var level = 0
-    private(set) var choosingLevel = false
 
-    var showsSessionControls: Bool { level == 0 && !choosingLevel }
-
-    mutating func togglePicker() {
-        choosingLevel.toggle()
+    static func selectableLevels(in levels: [KeyLevel]) -> [Int] {
+        levels.indices.filter { !levels[$0].keys.isEmpty }
     }
 
-    mutating func tap(_ slot: Int, levels: [KeyLevel]) -> KeyBinding? {
-        if choosingLevel {
-            guard levels.indices.contains(slot) else { return nil }
-            level = slot
-            choosingLevel = false
-            return nil
-        }
+    func showsSessionControls(in levels: [KeyLevel]) -> Bool {
+        level == (Self.selectableLevels(in: levels).first ?? 0)
+    }
+
+    mutating func updateLevels(_ levels: [KeyLevel]) {
+        let selectable = Self.selectableLevels(in: levels)
+        if !selectable.contains(level) { level = selectable.first ?? 0 }
+    }
+
+    mutating func selectLevel(_ slot: Int, in levels: [KeyLevel]) -> Bool {
+        guard levels.indices.contains(slot), !levels[slot].keys.isEmpty else { return false }
+        level = slot
+        return true
+    }
+
+    func key(at slot: Int, in levels: [KeyLevel]) -> KeyBinding? {
         let keys = levels[level].keys
         return keys.indices.contains(slot) ? keys[slot] : nil
     }
