@@ -6,6 +6,8 @@
 2. Build the IPA locally (preferred), or download and unzip **myterm-ios-sidestore-ipa** from a successful [GitHub Actions run](https://github.com/fivethreeo/myterm/actions/workflows/build-ios.yml).
 3. Move `MyTerm.ipa` to Files. In SideStore, select it under **My Apps → +** to sign and install it.
 
+Keep the MyTerm widget extension when sideloading if you want to see the SSH connection on the Lock Screen.
+
 ## Build the unsigned IPA on macOS
 
 From the repository root on macOS with Xcode 26+:

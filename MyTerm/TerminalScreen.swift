@@ -1,3 +1,4 @@
+import ActivityKit
 import Crypto
 import SwiftTerm
 import SwiftUI
@@ -69,6 +70,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
     private let editKeys: () -> Void
     private let finished: (Error?) -> Void
     private let session = SSHSession()
+    private var connectionActivity: Activity<SSHActivityAttributes>?
     private let terminal = AccessoryTerminalView(frame: .zero)
     private let swipeSurface = UIView()
     private let arrowFeedback = UISelectionFeedbackGenerator()
@@ -247,9 +249,11 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         session.resize(.init(cols: dimensions.cols, rows: dimensions.rows))
         task = Task { [weak self] in
             guard let self else { return }
+            defer { endConnectionActivity() }
             do {
                 try await session.run(endpoint: attempt.endpoint, credential: attempt.credential,
                                       fingerprint: attempt.fingerprint, ready: {
+                    self.startConnectionActivity()
                     if self.presentedViewController == nil { self.terminal.becomeFirstResponder() }
                 }, output: { self.terminal.feed(byteArray: $0) })
                 if !Task.isCancelled { finished(nil) }
@@ -261,11 +265,29 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
 
     func stop() {
         task?.cancel()
+        endConnectionActivity()
         keySetup?.cancel()
         comboDismissal?.cancel()
         stopArrows()
         session.stop()
         terminal.resignFirstResponder()
+    }
+
+    private func startConnectionActivity() {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let endpoint = attempt.endpoint
+        let attributes = SSHActivityAttributes(address: "\(endpoint.username)@\(endpoint.address)")
+        connectionActivity = try? Activity.request(
+            attributes: attributes,
+            content: ActivityContent(state: SSHActivityAttributes.ContentState(), staleDate: nil),
+            pushType: nil
+        )
+    }
+
+    private func endConnectionActivity() {
+        guard let activity = connectionActivity else { return }
+        connectionActivity = nil
+        Task { await activity.end(nil, dismissalPolicy: .immediate) }
     }
 
     private func appendSessionControl(_ symbol: String, label: String, action: @escaping () -> Void) {

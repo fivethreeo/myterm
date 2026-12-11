@@ -1,3 +1,4 @@
+import ActivityKit
 import Crypto
 import SwiftUI
 import UIKit
@@ -235,6 +236,12 @@ private struct ConnectionView: View {
             .onAppear {
                 if !loadedInitialHost {
                     loadedInitialHost = true
+                    let previousActivities = Activity<SSHActivityAttributes>.activities
+                    Task {
+                        for activity in previousActivities {
+                            await activity.end(nil, dismissalPolicy: .immediate)
+                        }
+                    }
                     if let id = UUID(uuidString: savedHostID), profiles.contains(where: { $0.id == id }) {
                         selectHost(id)
                     }
