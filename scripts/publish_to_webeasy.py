@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Add a MyTerm IPA to an existing locally hosted Webeasy store."""
+
+import argparse
+from datetime import datetime, timezone
+import ipaddress
+import json
+from pathlib import Path
+import plistlib
+import re
+import tempfile
+from urllib.parse import urlsplit
+import zipfile
+
+
+BUNDLE_ID = "io.github.fivethreeo.myterm"
+VERSION = re.compile(r"[0-9]+(?:\.[0-9]+){0,2}\Z")
+ICON = (Path(__file__).resolve().parents[1]
+        / "MyTerm/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+
+
+def atomic_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(data)
+            handle.close()
+            temporary.chmod(0o644)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def publish(store, ipa):
+    source_path = store / "source.json"
+    original = source_path.read_bytes()
+    source = json.loads(original)
+    if source.get("identifier") != "no.webeasy.store":
+        raise ValueError("This is not a Webeasy source.")
+    source_url = source["sourceURL"]
+    url = urlsplit(source_url)
+    is_local = False
+    if url.scheme == "http" and url.hostname:
+        try:
+            is_local = ipaddress.ip_address(url.hostname).is_private
+        except ValueError:
+            is_local = url.hostname == "localhost"
+    if ((url.scheme != "https" and not is_local) or not url.hostname or url.username
+            or url.password or url.query or url.fragment or not url.path.endswith("/source.json")):
+        raise ValueError("Expected an HTTPS or local development source URL.")
+    base_url = source_url.removesuffix("/source.json")
+
+    ipa_bytes = ipa.read_bytes()
+    with zipfile.ZipFile(ipa) as archive:
+        info = plistlib.loads(archive.read("Payload/MyTerm.app/Info.plist"))
+    if info.get("CFBundleIdentifier") != BUNDLE_ID:
+        raise ValueError("The IPA does not contain the MyTerm bundle.")
+    version, build, minimum_os = (info[key] for key in
+                                  ("CFBundleShortVersionString", "CFBundleVersion", "MinimumOSVersion"))
+    if not all(isinstance(value, str) and VERSION.fullmatch(value)
+               for value in (version, build, minimum_os)):
+        raise ValueError("The IPA has invalid version metadata.")
+
+    ipa_name = f"MyTerm-ios-{version}-{build}.ipa"
+    icon_name = "myterm.png"
+    app = {
+        "name": "MyTerm",
+        "bundleIdentifier": BUNDLE_ID,
+        "developerName": "fivethreeo",
+        "subtitle": "A minimal SSH terminal.",
+        "localizedDescription": "Connect over SSH using a password or an OpenSSH Ed25519 key. "
+                                "Customize the compact, scrollable terminal key bar.",
+        "iconURL": f"{base_url}/{icon_name}",
+        "category": "utilities",
+        "versions": [{
+            "version": version,
+            "buildVersion": build,
+            "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "downloadURL": f"{base_url}/{ipa_name}",
+            "size": len(ipa_bytes),
+            "minOSVersion": minimum_os,
+        }],
+        "appPermissions": {
+            "entitlements": [],
+            "privacy": {key: value for key, value in info.items()
+                        if key.endswith("UsageDescription") and isinstance(value, str)},
+        },
+    }
+
+    apps = source["apps"]
+    if not any(item["bundleIdentifier"] == "no.webeasy.app" for item in apps):
+        raise ValueError("The source does not contain Webeasy.")
+    for index, item in enumerate(apps):
+        if item["bundleIdentifier"] == BUNDLE_ID:
+            if item.get("versions") and item["versions"][0].get("downloadURL") == app["versions"][0]["downloadURL"]:
+                app["versions"][0]["date"] = item["versions"][0]["date"]
+            apps[index] = app
+            break
+    else:
+        apps.append(app)
+
+    destination = store / ipa_name
+    if destination.exists() and destination.read_bytes() != ipa_bytes:
+        raise ValueError("A different IPA already uses this version and build number.")
+    icon_bytes = ICON.read_bytes()
+    if not destination.exists():
+        atomic_write(destination, ipa_bytes)
+    atomic_write(store / icon_name, icon_bytes)
+    if source_path.read_bytes() != original:
+        raise ValueError("The source changed during publication. Run again to merge the newer source.")
+    atomic_write(source_path, (json.dumps(source, indent=2) + "\n").encode())
+    return source_url
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--store-dir", type=Path, required=True)
+    parser.add_argument("--ipa", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        print(publish(args.store_dir, args.ipa))
+    except (ValueError, KeyError, OSError, zipfile.BadZipFile) as error:
+        parser.exit(1, f"Could not publish MyTerm: {error}\n")

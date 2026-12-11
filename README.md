@@ -21,3 +21,13 @@ xcodebuild -project MyTerm.xcodeproj -scheme MyTerm -destination 'generic/platfo
 ```
 
 On an iPhone SE simulator, enable the software keyboard and run `stty size` in an SSH shell to check for 90 columns. Hide and show the keyboard to verify that the row count updates. Check a level switch, an arrow drag in an interactive editor, and one connection with each authentication method.
+
+## Publishing to the Webeasy source
+
+After downloading a new IPA from GitHub Actions, add or update MyTerm in the existing local Webeasy source:
+
+```sh
+python3 scripts/publish_to_webeasy.py --store-dir ../webeasy/dev-host/public/store --ipa /path/to/MyTerm.ipa
+```
+
+The script preserves the other apps and publishes the versioned IPA and icon before updating `source.json`. Reapply the MyTerm entry after a Webeasy publish that regenerates the catalog.
