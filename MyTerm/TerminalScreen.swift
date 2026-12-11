@@ -404,7 +404,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
                 $0.placeholder = placeholder
                 $0.isSecureTextEntry = true
                 $0.autocorrectionType = .no
-                $0.textInputAutocapitalizationType = .none
+                $0.autocapitalizationType = .none
             }
         }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.focusTerminal() })
