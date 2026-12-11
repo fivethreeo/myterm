@@ -65,7 +65,46 @@ To try copying from an SSH shell:
 printf '\033]52;c;%s\a' "$(printf 'Hello from SSH' | base64)"
 ```
 
-In tmux, run `tmux set-option -s set-clipboard external` to let tmux copy-mode send selections to MyTerm.
+### Automatic copying in tmux and Vim
+
+On the SSH host, add to `~/.tmux.conf`:
+
+```tmux
+set -s set-clipboard external
+set -g allow-passthrough on
+set -g mode-keys vi
+```
+
+Reload with `tmux source-file ~/.tmux.conf`. In copy mode (`C-a [` with a `C-a` prefix), press `Space` to start selecting and `Enter` to copy to MyTerm.
+
+Install [vim-oscyank](https://github.com/ojroques/vim-oscyank) on the same host. Add to `~/.vimrc`:
+
+```vim
+if !empty($TMUX)
+  let g:oscyank_osc52 = "\ePtmux;\e\e]52;c;%s\x07\e\\"
+endif
+
+augroup YankToTmux
+  autocmd!
+  autocmd TextYankPost * if !empty($TMUX) | call system('tmux load-buffer -', @") | endif
+  autocmd TextYankPost * call OSCYank(@")
+augroup END
+```
+
+Vim sends the unnamed register to MyTerm after yanks, deletes, and changes. Inside tmux, it also updates the tmux paste buffer. Only enable passthrough in sessions you trust. Clipboard reads still require approval.
+
+### Custom yank shortcuts
+
+The [vim-tbone](https://github.com/tpope/vim-tbone) mapping sends the selected lines to the tmux paste buffer without using OSC 52:
+
+```vim
+let mapleader = " "
+xnoremap <Leader>tc :Tyank<CR>
+```
+
+In Visual mode, press `Space t c` to run `:Tyank`, or `y` to also copy to the iPhone through the hook above.
+
+The custom tmux `Ctrl-y` binding copies the current tmux buffer to the SSH host's X11 clipboard via `xclip`. It doesn't copy to MyTerm.
 
 ## Building
 
