@@ -1,3 +1,4 @@
+import Crypto
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -19,7 +20,8 @@ private struct ConnectionView: View {
     private enum Notice: Identifiable {
         case trust(ConnectionAttempt, String)
         case forget(Endpoint)
-        case forgetSavedKey(Endpoint)
+        case forgetSavedKey(UUID)
+        case removeHost(UUID)
         case error(String)
 
         var id: String {
@@ -27,6 +29,7 @@ private struct ConnectionView: View {
             case .trust: "trust"
             case .forget: "forget"
             case .forgetSavedKey: "forgetSavedKey"
+            case .removeHost: "removeHost"
             case .error: "error"
             }
         }
@@ -38,11 +41,20 @@ private struct ConnectionView: View {
     @AppStorage("keyLevels") private var savedLevels = Data()
     @AppStorage("tmuxPrefix") private var tmuxPrefix = "C-b"
     @AppStorage("vimPrefix") private var vimPrefix = ""
+    @AppStorage("sshHosts") private var savedHosts = Data()
+    @AppStorage("selectedSSHHost") private var savedHostID = ""
     @State private var auth = Auth.password
     @State private var password = ""
     @State private var passphrase = ""
+    @State private var savedPassphrase = ""
+    @State private var savingImportedKey = false
     @State private var key: (name: String, contents: String)?
-    @State private var savedKeyAvailable = false
+    @State private var savedKeys: [SavedSSHKey] = []
+    @State private var selectedKeyID: UUID?
+    @State private var selectedPublicKey: String?
+    @State private var selectedHostID: UUID?
+    @State private var profileName = ""
+    @State private var loadedInitialHost = false
     @State private var attempt: ConnectionAttempt?
     @State private var notice: Notice?
     @State private var showImporter = false
@@ -50,6 +62,14 @@ private struct ConnectionView: View {
 
     private var prefixes: KeyPrefixes {
         .init(tmux: PrefixKind.tmux.restore(tmuxPrefix), vim: PrefixKind.vim.restore(vimPrefix))
+    }
+
+    private var profiles: [SSHHostProfile] {
+        (try? JSONDecoder().decode([SSHHostProfile].self, from: savedHosts)) ?? []
+    }
+
+    private var selectedSavedKey: SavedSSHKey? {
+        savedKeys.first { $0.id == selectedKeyID }
     }
 
     private var endpoint: Endpoint? {
@@ -92,7 +112,7 @@ private struct ConnectionView: View {
                       primaryButton: .default(Text("Trust & Connect")) {
                           UserDefaults.standard.set(fingerprint, forKey: attempt.endpoint.pinKey)
                           self.attempt = .init(endpoint: attempt.endpoint, credential: attempt.credential,
-                                               fingerprint: fingerprint)
+                                               fingerprint: fingerprint, selectedKeyID: attempt.selectedKeyID)
                       },
                       secondaryButton: .cancel())
             case .forget(let endpoint):
@@ -102,16 +122,29 @@ private struct ConnectionView: View {
                           UserDefaults.standard.removeObject(forKey: endpoint.pinKey)
                       },
                       secondaryButton: .cancel())
-            case .forgetSavedKey(let endpoint):
+            case .forgetSavedKey(let id):
                 Alert(title: Text("Forget saved SSH key?"),
-                      message: Text("This removes the private key from this iPhone. It does not remove the public key from the server."),
+                      message: Text("This removes the private key from this iPhone for every profile that uses it. It does not remove public keys from servers."),
                       primaryButton: .destructive(Text("Forget")) {
                           do {
-                              try SavedSSHKey.remove(for: endpoint)
-                              refreshSavedKey(for: endpoint)
+                              try SavedSSHKey.remove(id)
+                              storeProfiles(profiles.map { profile in
+                                  var profile = profile
+                                  if profile.keyID == id { profile.keyID = nil }
+                                  return profile
+                              })
+                              refreshSavedKeys()
                           } catch {
                               self.notice = .error(error.localizedDescription)
                           }
+                      },
+                      secondaryButton: .cancel())
+            case .removeHost(let id):
+                Alert(title: Text("Remove saved host?"),
+                      message: Text("This removes the profile, not its keys or the server’s trusted fingerprint."),
+                      primaryButton: .destructive(Text("Remove")) {
+                          storeProfiles(profiles.filter { $0.id != id })
+                          selectHost(nil)
                       },
                       secondaryButton: .cancel())
             case .error(let message):
@@ -123,7 +156,19 @@ private struct ConnectionView: View {
     private var connectionForm: some View {
         NavigationStack {
             Form {
+                if !profiles.isEmpty {
+                    Section("Saved hosts") {
+                        Picker("Profile", selection: Binding(get: { selectedHostID }, set: selectHost)) {
+                            Text("New host").tag(nil as UUID?)
+                            ForEach(profiles) { profile in Text(profile.name).tag(Optional(profile.id)) }
+                        }
+                        if let selectedHostID {
+                            Button("Remove saved host", role: .destructive) { notice = .removeHost(selectedHostID) }
+                        }
+                    }
+                }
                 Section("Server") {
+                    TextField("Profile name (optional)", text: $profileName)
                     TextField("Host", text: $host)
                         .textContentType(.URL)
                         .keyboardType(.URL)
@@ -135,12 +180,14 @@ private struct ConnectionView: View {
                         .autocorrectionDisabled()
                     TextField("Port", text: $port)
                         .keyboardType(.numberPad)
+                    Button(selectedHostID == nil ? "Save host" : "Update saved host", action: saveProfile)
+                        .disabled(endpoint == nil)
                 }
                 Section("Authentication") {
                     Picker("Method", selection: $auth) {
                         Text(Auth.password.rawValue).tag(Auth.password)
                         Text(Auth.key.rawValue).tag(Auth.key)
-                        if savedKeyAvailable { Text(Auth.savedKey.rawValue).tag(Auth.savedKey) }
+                        if !savedKeys.isEmpty { Text(Auth.savedKey.rawValue).tag(Auth.savedKey) }
                     }
                     .pickerStyle(.segmented)
                     if auth == .password {
@@ -149,14 +196,35 @@ private struct ConnectionView: View {
                     } else if auth == .key {
                         Button(key?.name ?? "Choose OpenSSH Ed25519 key…") { showImporter = true }
                         SecureField("Passphrase (if encrypted)", text: $passphrase)
-                    } else if let endpoint {
-                        Button("Forget saved SSH key", role: .destructive) { notice = .forgetSavedKey(endpoint) }
+                        if key != nil {
+                            Button("Save imported key to Keychain", action: saveImportedKey)
+                                .disabled(savingImportedKey)
+                        }
+                    }
+                    if auth != .key && !savedKeys.isEmpty {
+                        Picker("Saved key for this host", selection: $selectedKeyID) {
+                            Text("None").tag(nil as UUID?)
+                            ForEach(savedKeys) { key in Text(key.name).tag(Optional(key.id)) }
+                        }
+                        if let selectedPublicKey {
+                            ShareLink(item: selectedPublicKey) {
+                                Label("Export public key", systemImage: "square.and.arrow.up")
+                            }
+                            if auth == .savedKey, selectedSavedKey?.requiresPassphrase == true {
+                                SecureField("Key passphrase", text: $savedPassphrase)
+                            }
+                        }
+                        if auth == .savedKey, let selectedKeyID {
+                            Button("Forget saved SSH key", role: .destructive) { notice = .forgetSavedKey(selectedKeyID) }
+                        }
                     }
                 }
                 Section {
                     Button("Connect", action: connect)
                         .fontWeight(.semibold)
-                        .disabled(endpoint == nil || (auth == .key && key == nil))
+                        .disabled(endpoint == nil || (auth == .key && key == nil) ||
+                                  (auth == .savedKey && (selectedKeyID == nil ||
+                                   (selectedSavedKey?.requiresPassphrase == true && savedPassphrase.isEmpty))))
                     if let endpoint, UserDefaults.standard.string(forKey: endpoint.pinKey) != nil {
                         Button("Forget trusted host key", role: .destructive) { notice = .forget(endpoint) }
                     }
@@ -164,7 +232,20 @@ private struct ConnectionView: View {
             }
             .navigationTitle("SSH")
             .toolbar { Button("Keys") { showKeyEditor = true } }
-            .onChange(of: endpoint, initial: true) { _, endpoint in refreshSavedKey(for: endpoint) }
+            .onAppear {
+                if !loadedInitialHost {
+                    loadedInitialHost = true
+                    if let id = UUID(uuidString: savedHostID), profiles.contains(where: { $0.id == id }) {
+                        selectHost(id)
+                    }
+                }
+                refreshSavedKeys()
+            }
+            .onChange(of: endpoint) { _, _ in refreshSavedKeys() }
+            .onChange(of: selectedKeyID, initial: true) { _, _ in
+                savedPassphrase = ""
+                refreshSelectedPublicKey()
+            }
         }
     }
 
@@ -178,28 +259,103 @@ private struct ConnectionView: View {
             credential = .privateKey(key.contents, passphrase: passphrase)
         case .savedKey:
             do {
-                guard let data = try SavedSSHKey.load(for: endpoint) else {
-                    refreshSavedKey(for: endpoint)
-                    return
-                }
-                credential = .savedKey(data)
+                guard let selectedKeyID, let data = try SavedSSHKey.load(selectedKeyID) else { throw SessionError.keychain }
+                credential = .savedKey(data, passphrase: savedPassphrase)
             } catch {
                 notice = .error(error.localizedDescription)
                 return
             }
         }
         attempt = .init(endpoint: endpoint, credential: credential,
-                        fingerprint: UserDefaults.standard.string(forKey: endpoint.pinKey))
+                        fingerprint: UserDefaults.standard.string(forKey: endpoint.pinKey),
+                        selectedKeyID: auth == .key ? nil : selectedKeyID)
     }
 
-    private func refreshSavedKey(for endpoint: Endpoint?) {
-        savedKeyAvailable = endpoint.flatMap { try? SavedSSHKey.load(for: $0) } != nil
-        if !savedKeyAvailable && auth == .savedKey { auth = .password }
+    private func selectHost(_ id: UUID?) {
+        let profile = profiles.first { $0.id == id }
+        selectedHostID = profile?.id
+        savedHostID = profile?.id.uuidString ?? ""
+        profileName = profile?.name ?? ""
+        host = profile?.endpoint.host ?? ""
+        port = profile.map { String($0.endpoint.port) } ?? "22"
+        username = profile?.endpoint.username ?? ""
+        password = ""
+        passphrase = ""
+        savedPassphrase = ""
+        key = nil
+        selectedKeyID = profile?.keyID
+        auth = selectedKeyID == nil ? .password : .savedKey
+        refreshSavedKeys()
+    }
+
+    private func saveProfile() {
+        guard let endpoint else { return }
+        let name = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profile = SSHHostProfile(id: selectedHostID ?? UUID(),
+                                     name: name.isEmpty ? "\(endpoint.username)@\(endpoint.address)" : name,
+                                     endpoint: endpoint, keyID: auth == .key ? nil : selectedKeyID)
+        var profiles = profiles
+        if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
+            profiles[index] = profile
+        } else {
+            profiles.append(profile)
+        }
+        storeProfiles(profiles)
+        selectedHostID = profile.id
+        savedHostID = profile.id.uuidString
+        profileName = profile.name
+    }
+
+    private func storeProfiles(_ profiles: [SSHHostProfile]) {
+        if let data = try? JSONEncoder().encode(profiles) { savedHosts = data }
+    }
+
+    private func refreshSavedKeys() {
+        if let endpoint { try? SavedSSHKey.migrate(from: endpoint) }
+        if let keys = try? SavedSSHKey.list() {
+            savedKeys = keys
+            if let selectedKeyID, !keys.contains(where: { $0.id == selectedKeyID }) {
+                self.selectedKeyID = nil
+                if auth == .savedKey { auth = .password }
+            }
+            if keys.isEmpty && auth == .savedKey { auth = .password }
+            refreshSelectedPublicKey()
+        }
+    }
+
+    private func refreshSelectedPublicKey() {
+        selectedPublicKey = (try? selectedSavedKey?.publicKeyData()).map(RemoteKeyCommands.publicKeyLine)
+    }
+
+    private func saveImportedKey() {
+        guard let key, !savingImportedKey else { return }
+        let phrase = passphrase
+        let credential = Credential.privateKey(key.contents, passphrase: phrase)
+        savingImportedKey = true
+        Task {
+            defer { savingImportedKey = false }
+            do {
+                guard let identity = try await Task.detached(operation: { try credential.signingKey() }).value else {
+                    throw SessionError.unsupportedKey
+                }
+                let saved = try await SavedSSHKey.save(identity, name: key.name, passphrase: phrase)
+                refreshSavedKeys()
+                if self.key?.contents == key.contents && passphrase == phrase {
+                    selectedKeyID = saved.id
+                    self.key = nil
+                    passphrase = ""
+                    auth = .savedKey
+                }
+            } catch {
+                notice = .error("Could not save this Ed25519 key. Check its format and passphrase, then try again.")
+            }
+        }
     }
 
     private func finish(_ attempt: ConnectionAttempt, error: Error?) {
         guard self.attempt?.id == attempt.id else { return }
         self.attempt = nil
+        savedPassphrase = ""
         if case .unknownHost(let fingerprint) = error as? SessionError {
             notice = .trust(attempt, fingerprint)
         } else if let error {

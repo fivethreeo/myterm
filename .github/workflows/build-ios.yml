@@ -22,6 +22,10 @@ jobs:
         run: |
           swiftc MyTerm/RemoteKeyCommands.swift Tests/RemoteKeyChecks.swift -o "$RUNNER_TEMP/myterm-remote-key-checks"
           "$RUNNER_TEMP/myterm-remote-key-checks"
+      - name: Test optional SSH key passphrases
+        run: |
+          swiftc MyTerm/SSHKeyProtection.swift Tests/SSHKeyProtectionChecks.swift -o "$RUNNER_TEMP/myterm-key-protection-checks"
+          "$RUNNER_TEMP/myterm-key-protection-checks"
       - name: Test Webeasy source publishing
         run: python3 -m unittest -v Tests/test_publish_to_webeasy.py
       - name: Build unsigned iPhone app

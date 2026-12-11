@@ -20,7 +20,9 @@ enum RemoteKeyChecks {
         let fields = publicLine.split(whereSeparator: \.isWhitespace)
         precondition(fields[0] == "ssh-ed25519")
         let publicBlob = Data(base64Encoded: String(fields[1]))!
-        let command = RemoteKeyCommands.authorize(ed25519PublicKey: Data(publicBlob.suffix(32)))
+        let rawPublicKey = Data(publicBlob.suffix(32))
+        precondition(RemoteKeyCommands.publicKeyLine(rawPublicKey) == "\(fields[0]) \(fields[1])")
+        let command = RemoteKeyCommands.authorize(ed25519PublicKey: rawPublicKey)
         let sshDirectory = home.appendingPathComponent(".ssh")
         let authorized = sshDirectory.appendingPathComponent("authorized_keys")
         precondition(!files.fileExists(atPath: authorized.path))

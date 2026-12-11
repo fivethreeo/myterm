@@ -16,9 +16,7 @@ enum RemoteKeyCommands {
     }
 
     static func authorize(ed25519PublicKey: Data) -> String {
-        let algorithm = Data("ssh-ed25519".utf8)
-        let blob = (Data([0, 0, 0, 11]) + algorithm + Data([0, 0, 0, 32]) + ed25519PublicKey).base64EncodedString()
-        return shell(#"""
+        shell(#"""
         umask 077
         dir=${HOME:?}/.ssh
         file=$dir/authorized_keys
@@ -38,7 +36,16 @@ enum RemoteKeyCommands {
         fi
         printf '\nssh-ed25519 %s MyTerm\n' "$1" >> "$file" || exit 1
         printf '%s\n' installed
-        """#, argument: blob)
+        """#, argument: encodedBlob(ed25519PublicKey))
+    }
+
+    static func publicKeyLine(_ ed25519PublicKey: Data) -> String {
+        "ssh-ed25519 \(encodedBlob(ed25519PublicKey))"
+    }
+
+    private static func encodedBlob(_ ed25519PublicKey: Data) -> String {
+        let algorithm = Data("ssh-ed25519".utf8)
+        return (Data([0, 0, 0, 11]) + algorithm + Data([0, 0, 0, 32]) + ed25519PublicKey).base64EncodedString()
     }
 
     private static func shell(_ script: String, argument: String? = nil) -> String {

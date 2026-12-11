@@ -1,3 +1,4 @@
+import Crypto
 import SwiftTerm
 import SwiftUI
 import UIKit
@@ -7,6 +8,7 @@ struct ConnectionAttempt: Identifiable {
     let endpoint: Endpoint
     let credential: Credential
     let fingerprint: String?
+    let selectedKeyID: UUID?
 }
 
 struct TerminalScreen: UIViewControllerRepresentable {
@@ -353,8 +355,16 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
                 self?.terminal.resignFirstResponder()
                 self?.editKeys()
             }
-            appendSessionControl("key", label: "Set up SSH key") { [weak self] in
-                self?.confirmKeySetup()
+            appendSessionControl("key", label: "Generate SSH key") { [weak self] in
+                self?.confirmKeyGeneration()
+            }
+            appendSessionControl("plus.circle", label: "Add public key") { [weak self] in
+                self?.withConnectionPublicKey { [weak self] key, name in
+                    self?.confirmPublicKey(key, name: name)
+                }
+            }
+            appendSessionControl("square.and.arrow.up", label: "Export public key") { [weak self] in
+                self?.withConnectionPublicKey { [weak self] key, _ in self?.sharePublicKey(key) }
             }
             appendSessionControl("keyboard.chevron.compact.down", label: "Hide keyboard") { [weak self] in
                 self?.terminal.resignFirstResponder()
@@ -376,38 +386,50 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         keyScroll.setContentOffset(CGPoint(x: min(maximum, max(0, offset)), y: 0), animated: false)
     }
 
-    private func confirmKeySetup() {
+    private func confirmKeyGeneration() {
         guard keySetup == nil, presentedViewController == nil else { return }
         terminal.resignFirstResponder()
+        let defaultName = "\(attempt.endpoint.username)@\(attempt.endpoint.address)"
         let alert = UIAlertController(
-            title: "Set up SSH key?",
-            message: "If you don’t already have a saved key for this account, MyTerm will generate an Ed25519 key on this server, remove its temporary files, and save it in this iPhone’s Keychain.",
+            title: "Generate SSH key?",
+            message: "MyTerm will generate an Ed25519 key on this server, remove its temporary files, and save it in this iPhone’s Keychain. It can be reused on other hosts.",
             preferredStyle: .alert
         )
+        alert.addTextField {
+            $0.placeholder = "Key name"
+            $0.text = defaultName
+        }
+        for placeholder in ["Passphrase (optional)", "Confirm passphrase"] {
+            alert.addTextField {
+                $0.placeholder = placeholder
+                $0.isSecureTextEntry = true
+                $0.autocorrectionType = .no
+                $0.textInputAutocapitalizationType = .none
+            }
+        }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.focusTerminal() })
-        alert.addAction(UIAlertAction(title: "Continue", style: .default) { [weak self] _ in
-            self?.prepareSavedKey()
+        alert.addAction(UIAlertAction(title: "Generate", style: .default) { [weak self, weak alert] _ in
+            guard let self, let fields = alert?.textFields, fields.count == 3 else { return }
+            let name = fields[0].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let passphrase = fields[1].text ?? ""
+            guard passphrase == (fields[2].text ?? "") else {
+                showKeySetupResult("Passphrases don’t match", message: "No key was generated.")
+                return
+            }
+            generateSavedKey(name: name.isEmpty ? defaultName : name, passphrase: passphrase)
         })
         present(alert, animated: true)
     }
 
-    private func prepareSavedKey() {
+    private func generateSavedKey(name: String, passphrase: String) {
         keySetup = Task { [weak self] in
             guard let self else { return }
             defer { keySetup = nil }
             do {
-                let publicKey = try await session.prepareSavedKey(for: attempt.endpoint)
+                let identity = try await session.generateKey()
                 guard !Task.isCancelled else { return }
-                let alert = UIAlertController(
-                    title: "Authorize saved key?",
-                    message: "The private key is saved on this iPhone. Add its public key to ~/.ssh/authorized_keys for \(attempt.endpoint.username) on \(attempt.endpoint.address)?",
-                    preferredStyle: .alert
-                )
-                alert.addAction(UIAlertAction(title: "Not now", style: .cancel) { [weak self] _ in self?.focusTerminal() })
-                alert.addAction(UIAlertAction(title: "Authorize", style: .default) { [weak self] _ in
-                    self?.authorizeSavedKey(publicKey)
-                })
-                present(alert, animated: true)
+                let key = try await SavedSSHKey.save(identity, name: name, passphrase: passphrase)
+                confirmPublicKey(identity.publicKey.rawRepresentation, name: key.name)
             } catch {
                 guard !Task.isCancelled else { return }
                 showKeySetupResult("SSH key not saved", message: error.localizedDescription)
@@ -415,15 +437,75 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         }
     }
 
+    private func withConnectionPublicKey(_ action: @escaping (Data, String) -> Void) {
+        guard keySetup == nil, presentedViewController == nil else { return }
+        terminal.resignFirstResponder()
+        keySetup = Task { [weak self] in
+            guard let self else { return }
+            defer { keySetup = nil }
+            do {
+                let credential = attempt.credential
+                var name = "the key used for this connection"
+                let publicKey: Data?
+                if case .password = credential, let id = attempt.selectedKeyID {
+                    guard let key = try SavedSSHKey.list().first(where: { $0.id == id }) else {
+                        throw SessionError.keychain
+                    }
+                    name = key.name
+                    publicKey = try key.publicKeyData()
+                } else {
+                    publicKey = try await Task.detached {
+                        try credential.signingKey()?.publicKey.rawRepresentation
+                    }.value
+                }
+                guard !Task.isCancelled else { return }
+                if let publicKey {
+                    action(publicKey, name)
+                } else {
+                    showKeySetupResult("No key selected", message: "Generate a key here, or select a saved key for this host before reconnecting.")
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                showKeySetupResult("Could not read SSH key", message: "The session’s key could not be read.")
+            }
+        }
+    }
+
+    private func sharePublicKey(_ publicKey: Data) {
+        let line = RemoteKeyCommands.publicKeyLine(publicKey)
+        let share = UIActivityViewController(activityItems: [line], applicationActivities: nil)
+        if let popover = share.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        share.completionWithItemsHandler = { [weak self] _, _, _, _ in
+            Task { @MainActor in self?.focusTerminal() }
+        }
+        present(share, animated: true)
+    }
+
+    private func confirmPublicKey(_ publicKey: Data, name: String) {
+        let alert = UIAlertController(
+            title: "Add public key?",
+            message: "Add the public key for \(name) to ~/.ssh/authorized_keys for \(attempt.endpoint.username) on \(attempt.endpoint.address)?",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Not now", style: .cancel) { [weak self] _ in self?.focusTerminal() })
+        alert.addAction(UIAlertAction(title: "Authorize", style: .default) { [weak self] _ in
+            self?.authorizeSavedKey(publicKey)
+        })
+        present(alert, animated: true)
+    }
+
     private func authorizeSavedKey(_ publicKey: Data) {
         keySetup = Task { [weak self] in
             guard let self else { return }
             defer { keySetup = nil }
             do {
-                let installed = try await session.authorizeSavedKey(publicKey)
+                let installed = try await session.authorizePublicKey(publicKey)
                 guard !Task.isCancelled else { return }
                 showKeySetupResult(installed ? "SSH key authorized" : "SSH key already listed",
-                                   message: "Choose Saved key when reconnecting as this user.")
+                                   message: "Keep your current login method available until you verify that this key works on reconnect.")
             } catch {
                 guard !Task.isCancelled else { return }
                 showKeySetupResult("Authorization not confirmed", message: error.localizedDescription)

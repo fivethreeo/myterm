@@ -5,7 +5,7 @@ import NIOCore
 import NIOSSH
 import Security
 
-struct Endpoint: Hashable {
+struct Endpoint: Hashable, Codable {
     let host: String
     let port: Int
     let username: String
@@ -14,26 +14,40 @@ struct Endpoint: Hashable {
     var pinKey: String { "knownHost.\(address.lowercased())" }
 }
 
+struct SSHHostProfile: Identifiable, Codable {
+    let id: UUID
+    var name: String
+    var endpoint: Endpoint
+    var keyID: UUID?
+}
+
 enum Credential: Sendable {
     case password(String)
     case privateKey(String, passphrase: String)
-    case savedKey(Data)
+    case savedKey(Data, passphrase: String)
 
     func authentication(username: String) throws -> @Sendable () -> SSHAuthenticationMethod {
         switch self {
         case .password(let password):
             return { .passwordBased(username: username, password: password) }
+        case .privateKey, .savedKey:
+            guard let identity = try signingKey() else { throw SessionError.unsupportedKey }
+            return { .ed25519(username: username, privateKey: identity) }
+        }
+    }
+
+    func signingKey() throws -> Curve25519.Signing.PrivateKey? {
+        switch self {
+        case .password: return nil
         case .privateKey(let key, let passphrase):
             let key = key.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             let decryptionKey = passphrase.isEmpty ? nil : Data(passphrase.utf8)
             guard try SSHKeyDetection.detectPrivateKeyType(from: key) == .ed25519 else {
                 throw SessionError.unsupportedKey
             }
-            let identity = try Curve25519.Signing.PrivateKey(sshEd25519: key, decryptionKey: decryptionKey)
-            return { .ed25519(username: username, privateKey: identity) }
-        case .savedKey(let raw):
-            let identity = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
-            return { .ed25519(username: username, privateKey: identity) }
+            return try Curve25519.Signing.PrivateKey(sshEd25519: key, decryptionKey: decryptionKey)
+        case .savedKey(let stored, let passphrase):
+            return try Curve25519.Signing.PrivateKey(rawRepresentation: SSHKeyProtection.unlock(stored, passphrase: passphrase))
         }
     }
 }
@@ -58,20 +72,45 @@ enum SessionError: LocalizedError {
         case .keychain: "MyTerm could not access the saved key in the iPhone Keychain."
         case .keySetupDisconnected: "Connect to the server before setting up an SSH key."
         case .remoteKeyGeneration: "The server did not return a valid Ed25519 key. Check that ssh-keygen and SSH command execution are available."
-        case .remoteKeyAuthorization: "MyTerm could not confirm an update to ~/.ssh/authorized_keys. The private key is still saved in Keychain."
+        case .remoteKeyAuthorization: "MyTerm could not confirm an update to ~/.ssh/authorized_keys."
         }
     }
 }
 
-enum SavedSSHKey {
-    private static func query(_ endpoint: Endpoint) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "io.github.fivethreeo.myterm.ssh-key",
-         kSecAttrAccount as String: "\(endpoint.username)\n\(endpoint.address.lowercased())"]
+struct SavedSSHKey: Identifiable {
+    let id: UUID
+    let name: String
+    let requiresPassphrase: Bool
+    private let publicKey: Data?
+
+    private static let service = "io.github.fivethreeo.myterm.shared-ssh-key"
+
+    private static func query(_ id: UUID? = nil) -> [String: Any] {
+        var attributes: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                         kSecAttrService as String: service]
+        if let id { attributes[kSecAttrAccount as String] = id.uuidString }
+        return attributes
     }
 
-    static func load(for endpoint: Endpoint) throws -> Data? {
-        var attributes = query(endpoint)
+    static func list() throws -> [Self] {
+        var attributes = query()
+        attributes[kSecReturnAttributes as String] = true
+        attributes[kSecMatchLimit as String] = kSecMatchLimitAll
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let rows = result as? [[String: Any]] else { throw SessionError.keychain }
+        return rows.compactMap { row -> Self? in
+            guard let account = row[kSecAttrAccount as String] as? String, let id = UUID(uuidString: account),
+                  let name = row[kSecAttrLabel as String] as? String else { return nil }
+            let metadata = row[kSecAttrGeneric as String] as? Data
+            return .init(id: id, name: name, requiresPassphrase: metadata?.first == 1,
+                         publicKey: metadata.flatMap { $0.count == 33 ? Data($0.dropFirst()) : nil })
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    static func load(_ id: UUID) throws -> Data? {
+        var attributes = query(id)
         attributes[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(attributes as CFDictionary, &result)
@@ -80,15 +119,43 @@ enum SavedSSHKey {
         return key
     }
 
-    static func save(_ key: Data, for endpoint: Endpoint) throws {
-        var attributes = query(endpoint)
-        attributes[kSecValueData as String] = key
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw SessionError.keychain }
+    func publicKeyData() throws -> Data? {
+        if let publicKey { return publicKey }
+        guard let stored = try Self.load(id) else { return nil }
+        return try Credential.savedKey(stored, passphrase: "").signingKey()?.publicKey.rawRepresentation
     }
 
-    static func remove(for endpoint: Endpoint) throws {
-        let status = SecItemDelete(query(endpoint) as CFDictionary)
+    static func save(_ identity: Curve25519.Signing.PrivateKey, name: String, passphrase: String) async throws -> Self {
+        let publicKey = identity.publicKey.rawRepresentation
+        let rawKey = identity.rawRepresentation
+        let stored = try await Task.detached {
+            try SSHKeyProtection.protect(rawKey, passphrase: passphrase)
+        }.value
+        try Task.checkCancellation()
+        let protected = !passphrase.isEmpty
+        let saved = Self(id: UUID(), name: name, requiresPassphrase: protected, publicKey: publicKey)
+        var attributes = query(saved.id)
+        attributes[kSecAttrLabel as String] = name
+        attributes[kSecAttrGeneric as String] = Data([protected ? 1 : 0]) + publicKey
+        attributes[kSecValueData as String] = stored
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw SessionError.keychain }
+        return saved
+    }
+
+    static func remove(_ id: UUID) throws {
+        let status = SecItemDelete(query(id) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw SessionError.keychain }
+    }
+
+    static func migrate(from endpoint: Endpoint) throws {
+        let legacy: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "io.github.fivethreeo.myterm.ssh-key",
+                                    kSecAttrAccount as String: "\(endpoint.username)\n\(endpoint.address.lowercased())"]
+        let updates: [String: Any] = [kSecAttrService as String: service,
+                                     kSecAttrAccount as String: UUID().uuidString,
+                                     kSecAttrLabel as String: "\(endpoint.username)@\(endpoint.address)"]
+        let status = SecItemUpdate(legacy as CFDictionary, updates as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw SessionError.keychain }
     }
 }
@@ -156,11 +223,8 @@ final class SSHSession {
         if writable { input.continuation.yield(.resize(newSize)) }
     }
 
-    func prepareSavedKey(for endpoint: Endpoint) async throws -> Data {
+    func generateKey() async throws -> Curve25519.Signing.PrivateKey {
         guard let client, writable else { throw SessionError.keySetupDisconnected }
-        if let key = try SavedSSHKey.load(for: endpoint) {
-            return try Curve25519.Signing.PrivateKey(rawRepresentation: key).publicKey.rawRepresentation
-        }
         let identity: Curve25519.Signing.PrivateKey
         do {
             let result = try await Self.runKeyCommand(RemoteKeyCommands.generate, on: client, limit: 8192)
@@ -176,11 +240,10 @@ final class SSHSession {
             throw SessionError.remoteKeyGeneration
         }
         try Task.checkCancellation()
-        try SavedSSHKey.save(identity.rawRepresentation, for: endpoint)
-        return identity.publicKey.rawRepresentation
+        return identity
     }
 
-    func authorizeSavedKey(_ publicKey: Data) async throws -> Bool {
+    func authorizePublicKey(_ publicKey: Data) async throws -> Bool {
         guard let client, writable else { throw SessionError.keySetupDisconnected }
         do {
             switch try await Self.runKeyCommand(RemoteKeyCommands.authorize(ed25519PublicKey: publicKey),
