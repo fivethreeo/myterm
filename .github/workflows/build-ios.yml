@@ -26,7 +26,11 @@ jobs:
         run: |
           swiftc MyTerm/SSHKeyProtection.swift Tests/SSHKeyProtectionChecks.swift -o "$RUNNER_TEMP/myterm-key-protection-checks"
           "$RUNNER_TEMP/myterm-key-protection-checks"
-      - name: Test source publishing and hosting
+      - name: Test remote download requests
+        run: |
+          swiftc MyTerm/RemoteDownloadRequest.swift Tests/RemoteDownloadChecks.swift -o "$RUNNER_TEMP/myterm-download-checks"
+          "$RUNNER_TEMP/myterm-download-checks"
+      - name: Test remote send command and source publishing
         run: python3 -m unittest discover -s Tests -p 'test_*.py' -v
       - name: Build unsigned IPA for SideStore or AltStore
         run: sh scripts/build_ipa.sh "$GITHUB_RUN_NUMBER"

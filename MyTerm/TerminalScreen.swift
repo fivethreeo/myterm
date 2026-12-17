@@ -123,6 +123,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
     private var measuredScale: CGFloat = 0
     private var task: Task<Void, Never>?
     private var keySetup: Task<Void, Never>?
+    private var downloadObservation: TerminalOscObservation?
     private var barState = KeyBarState()
     private var modifiers = ModifierLatch()
     private var arrowPad = ArrowPad()
@@ -151,6 +152,10 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         terminal.keyboardAppearance = .dark
         terminal.enableRectangularAreaChecksum = false
         terminal.terminalDelegate = self
+        downloadObservation = terminal.observeOscEvents(codes: [RemoteDownloadRequest.oscCode]) { [weak self] event in
+            guard let request = RemoteDownloadRequest(payload: event.payload) else { return }
+            Task { @MainActor [weak self] in self?.offerDownload(request) }
+        }
         terminal.contentInsetAdjustmentBehavior = .never
         terminal.handleModifiedInput = { [weak self] text in
             guard let self, !text.isEmpty, !modifiers.active.isEmpty else { return false }
@@ -307,6 +312,7 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
 
     func stop() {
         task?.cancel()
+        downloadObservation = nil
         endConnectionActivity()
         keySetup?.cancel()
         comboDismissal?.cancel()
@@ -836,6 +842,18 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
         return nil
     }
 
+    private func offerDownload(_ request: RemoteDownloadRequest) {
+        guard task?.isCancelled == false,
+              viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+              presentedViewController == nil else { return }
+        terminal.resignFirstResponder()
+        let host = "\(attempt.endpoint.username)@\(attempt.endpoint.address)"
+        let sheet = RemoteDownloadView(request: request, host: host) { [session] destination in
+            try await session.download(request, to: destination)
+        }
+        present(UIHostingController(rootView: sheet), animated: true)
+    }
+
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         session.resize(.init(cols: newCols, rows: newRows))
     }
@@ -843,4 +861,81 @@ final class TerminalController: UIViewController, TerminalViewDelegate, UIGestur
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+private final class StagedDownload {
+    let url: URL
+    private let folder: URL
+
+    init(filename: String) throws {
+        let manager = FileManager.default
+        let folder = manager.temporaryDirectory.appendingPathComponent("myterm-download-\(UUID())", isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let url = folder.appendingPathComponent(filename, isDirectory: false)
+        guard manager.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            try? manager.removeItem(at: folder)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        self.folder = folder
+        self.url = url
+    }
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+}
+
+private struct RemoteDownloadView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var task: Task<Void, Never>?
+    @State private var file: StagedDownload?
+    @State private var failure: String?
+
+    let request: RemoteDownloadRequest
+    let host: String
+    let download: (URL) async throws -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Remote file") {
+                    Text(host)
+                    Text(request.path)
+                }
+                Section {
+                    if let file {
+                        ShareLink(item: file.url) { Label("Share or Save to Files", systemImage: "square.and.arrow.up") }
+                    } else if let task {
+                        ProgressView("Downloading…")
+                        Button("Cancel Download") { task.cancel() }
+                    } else {
+                        Button("Download", action: start)
+                    }
+                    if let failure { Text(failure) }
+                }
+            }
+            .navigationTitle("Download File")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        .onDisappear { task?.cancel() }
+    }
+
+    private func start() {
+        guard task == nil else { return }
+        failure = nil
+        task = Task {
+            defer { task = nil }
+            do {
+                let staged = try StagedDownload(filename: request.filename)
+                try await download(staged.url)
+                try Task.checkCancellation()
+                file = staged
+            } catch {
+                failure = Task.isCancelled ? "Download canceled." : error.localizedDescription
+            }
+        }
+    }
 }

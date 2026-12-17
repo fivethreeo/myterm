@@ -5,7 +5,7 @@ import NIOCore
 import NIOSSH
 import Security
 
-struct Endpoint: Hashable, Codable {
+struct Endpoint: Hashable, Codable, Sendable {
     let host: String
     let port: Int
     let username: String
@@ -61,6 +61,10 @@ enum SessionError: LocalizedError {
     case keySetupDisconnected
     case remoteKeyGeneration
     case remoteKeyAuthorization
+    case uploadOutsideHome
+    case uploadFileExists
+    case downloadDisconnected
+    case downloadNotRegularFile
 
     var errorDescription: String? {
         switch self {
@@ -73,6 +77,10 @@ enum SessionError: LocalizedError {
         case .keySetupDisconnected: "Connect to the server before setting up an SSH key."
         case .remoteKeyGeneration: "The server did not return a valid Ed25519 key. Check that ssh-keygen and SSH command execution are available."
         case .remoteKeyAuthorization: "MyTerm could not confirm an update to ~/.ssh/authorized_keys."
+        case .uploadOutsideHome: "Choose an upload directory inside your remote home directory."
+        case .uploadFileExists: "A file with that name already exists in the upload directory. Nothing was overwritten."
+        case .downloadDisconnected: "The SSH session has ended."
+        case .downloadNotRegularFile: "Only regular files can be downloaded."
         }
     }
 }
@@ -288,9 +296,8 @@ final class SSHSession {
         if let client { Task { try? await client.close() } }
     }
 
-    func run(endpoint: Endpoint, credential: Credential, fingerprint: String?,
-             ready: @MainActor () -> Void,
-             output: @MainActor (ArraySlice<UInt8>) -> Void) async throws {
+    private nonisolated static func connect(endpoint: Endpoint, credential: Credential,
+                                            fingerprint: String?) async throws -> SSHClient {
         try Task.checkCancellation()
         let authentication = try await Task.detached {
             try credential.authentication(username: endpoint.username)
@@ -302,13 +309,139 @@ final class SSHSession {
                                          hostKeyValidator: .custom(validator))
         settings.connectTimeout = .seconds(10)
 
-        let connected: SSHClient
         do {
-            connected = try await SSHClient.connect(to: settings)
+            return try await SSHClient.connect(to: settings)
         } catch {
             if let failure = validator.failure { throw failure }
             throw error
         }
+    }
+
+    nonisolated static func upload(_ file: URL, filename: String, directory: [String],
+                                   endpoint: Endpoint, credential: Credential, fingerprint: String) async throws {
+        let client = try await connect(endpoint: endpoint, credential: credential, fingerprint: fingerprint)
+        do {
+            try Task.checkCancellation()
+            let sftp = try await client.openSFTP()
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await transfer(file, filename: filename, directory: directory, on: sftp)
+            } onCancel: {
+                Task { try? await sftp.close() }
+            }
+        } catch {
+            try? await client.close()
+            throw error
+        }
+        try? await client.close()
+    }
+
+    private nonisolated static func transfer(_ file: URL, filename: String, directory: [String],
+                                            on sftp: SFTPClient) async throws {
+        let home = try await sftp.getRealPath(atPath: ".")
+        let homePrefix = home.hasSuffix("/") ? home : home + "/"
+        var folder = home
+        for component in directory {
+            let path = (folder.hasSuffix("/") ? folder : folder + "/") + component
+            if try await exists(path, on: sftp) == false {
+                var attributes = SFTPFileAttributes()
+                attributes.permissions = 0o700
+                try await sftp.createDirectory(atPath: path, attributes: attributes)
+            }
+            folder = try await sftp.getRealPath(atPath: path)
+            guard folder.hasPrefix(homePrefix), folder != home else { throw SessionError.uploadOutsideHome }
+        }
+
+        let destination = folder + "/" + filename
+        if try await exists(destination, on: sftp) { throw SessionError.uploadFileExists }
+        let staging = folder + "/.myterm-\(UUID().uuidString).part"
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
+        var attributes = SFTPFileAttributes()
+        attributes.permissions = 0o600
+        let remote = try await sftp.openFile(filePath: staging, flags: [.write, .create, .forceCreate],
+                                             attributes: attributes)
+        do {
+            var offset: UInt64 = 0
+            while let data = try input.read(upToCount: 128 * 1024), !data.isEmpty {
+                try Task.checkCancellation()
+                var buffer = ByteBuffer()
+                buffer.writeBytes(data)
+                try await remote.write(buffer, at: offset)
+                offset += UInt64(data.count)
+            }
+            try await remote.close()
+            try Task.checkCancellation()
+            do {
+                // Standard SFTP v3 rename fails if the destination already exists.
+                try await sftp.rename(at: staging, to: destination)
+            } catch {
+                if (try? await exists(destination, on: sftp)) == true { throw SessionError.uploadFileExists }
+                throw error
+            }
+        } catch {
+            try? await remote.close()
+            try? await sftp.remove(at: staging)
+            throw error
+        }
+    }
+
+    private nonisolated static func exists(_ path: String, on sftp: SFTPClient) async throws -> Bool {
+        do {
+            _ = try await sftp.getAttributes(at: path)
+            return true
+        } catch let status as SFTPMessage.Status where status.errorCode == .noSuchFile {
+            return false
+        }
+    }
+
+    func download(_ request: RemoteDownloadRequest, to url: URL) async throws {
+        guard let client, writable, !stopped else { throw SessionError.downloadDisconnected }
+        try Task.checkCancellation()
+        let sftp = try await client.openSFTP()
+        do {
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                try await Self.receive(request.path, to: url, on: sftp)
+            } onCancel: {
+                Task { try? await sftp.close() }
+            }
+        } catch {
+            try? await sftp.close()
+            throw error
+        }
+        try? await sftp.close()
+    }
+
+    private nonisolated static func receive(_ path: String, to url: URL, on sftp: SFTPClient) async throws {
+        let attributes = try await sftp.getAttributes(at: path)
+        guard let mode = attributes.permissions, mode & 0o170000 == 0o100000 else {
+            throw SessionError.downloadNotRegularFile
+        }
+        let remote = try await sftp.openFile(filePath: path, flags: .read)
+        do {
+            let output = try FileHandle(forWritingTo: url)
+            defer { try? output.close() }
+            var offset: UInt64 = 0
+            while true {
+                try Task.checkCancellation()
+                let chunk = try await remote.read(from: offset, length: 32_000)
+                guard chunk.readableBytes > 0 else { break }
+                try output.write(contentsOf: Data(chunk.readableBytesView))
+                offset += UInt64(chunk.readableBytes)
+            }
+            try await remote.close()
+            try output.close()
+        } catch {
+            try? await remote.close()
+            throw error
+        }
+    }
+
+    func run(endpoint: Endpoint, credential: Credential, fingerprint: String?,
+             ready: @MainActor () -> Void,
+             output: @MainActor (ArraySlice<UInt8>) -> Void) async throws {
+        let connected = try await Self.connect(endpoint: endpoint, credential: credential, fingerprint: fingerprint)
         guard !stopped, !Task.isCancelled else {
             try? await connected.close()
             return

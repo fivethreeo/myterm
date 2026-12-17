@@ -6,8 +6,13 @@ import UniformTypeIdentifiers
 
 @main
 struct MyTermApp: App {
+    @StateObject private var uploads = SharedUploads.shared
+
     var body: some Scene {
-        WindowGroup { ConnectionView() }
+        WindowGroup {
+            ConnectionView()
+                .sheet(item: $uploads.pending) { SharedUploadView(file: $0) }
+        }
     }
 }
 
