@@ -22,28 +22,9 @@ MyTerm is a compact SSH terminal for iPhone (iOS 17+).
 
 MyTerm doesn't save passwords or passphrases. Test the new key before retiring your old login method. Forgetting a key removes it from the iPhone, not from the server.
 
-## Upload a file from the iPhone share sheet
+## File transfers
 
-1. In MyTerm, save an SSH host and connect once to verify its host key. The server must have SFTP enabled.
-2. In **Shortcuts**, create a shortcut named **Upload with MyTerm** and enable **Show in Share Sheet** in its details. Limit its accepted input to **Files**.
-3. Add MyTerm's **Upload File with MyTerm** action and set its **File** parameter to **Shortcut Input**.
-4. Open **Files**, share one file, and choose **Upload with MyTerm**. In MyTerm, confirm the host, enter a password or saved-key passphrase if needed, and tap **Upload**. Keep MyTerm open until it reports success.
-
-Uploads go to `~/Uploads` by default. Change the directory in the upload form to use another folder under the remote account's home. MyTerm creates missing folders and refuses to overwrite an existing file. If a transfer is interrupted, a hidden `.myterm-*.part` file may remain on the host; it is safe to remove once the transfer has stopped.
-
-## Download a file from the remote shell
-
-Install the [`myterm-send`](scripts/myterm-send) script on the SSH host (it needs Python 3):
-
-```sh
-install -Dm755 scripts/myterm-send ~/.local/bin/myterm-send
-```
-
-In the MyTerm session, run `~/.local/bin/myterm-send "report.pdf"`. Relative paths are resolved in your shell's current directory. Check the host and path on your iPhone, then tap **Download → Share or Save to Files**. Only the path goes through the terminal; the file itself comes over SFTP on the same SSH connection. Run the command on the host MyTerm is connected to, not on a second SSH hop.
-
-Inside tmux, enable passthrough for the pane first with `tmux set-option -p allow-passthrough on` (tmux 3.3+). Only enable it in panes you trust.
-
-If Copilot is running in that tmux pane, it can run the same `myterm-send` command. When stdout is captured, the script uses the inherited `TMUX_PANE` to write the request directly to the pane's terminal device without typing into its shell. Keep the pane visible in MyTerm. Tools running outside that pane can still target it explicitly with `--pane %7`.
+[Share a file from iPhone to `~/Uploads`, or use `myterm-send` to save a remote file to Files](docs/file-transfers.md). Both directions use SFTP.
 
 ## Small screens and the key bar
 
