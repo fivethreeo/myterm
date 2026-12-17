@@ -115,8 +115,8 @@ struct SharedUploadView: View {
                             } else {
                                 Text("The saved key is unavailable. Update this host’s key in MyTerm.")
                             }
-                            .disabled(uploading)
                         }
+                        .disabled(uploading)
                     }
                     Section {
                         if uploading {
