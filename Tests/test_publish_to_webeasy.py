@@ -24,7 +24,7 @@ class PublishTests(unittest.TestCase):
         self.catalog.write_text(json.dumps(self.original))
         self.ipa = self.folder / "build.ipa"
 
-    def build(self, number, bundle=BUNDLE_ID):
+    def build(self, number, bundle=BUNDLE_ID, share=False):
         with zipfile.ZipFile(self.ipa, "w") as archive:
             archive.writestr("Payload/MyTerm.app/Info.plist", plistlib.dumps({
                 "CFBundleIdentifier": bundle,
@@ -32,6 +32,11 @@ class PublishTests(unittest.TestCase):
                 "CFBundleVersion": number,
                 "MinimumOSVersion": "17.0",
             }))
+            if share:
+                archive.writestr(
+                    "Payload/MyTerm.app/PlugIns/MyTermShare.appex/Info.plist",
+                    plistlib.dumps({"NSExtension": {"NSExtensionPointIdentifier": "com.apple.share-services"}}),
+                )
 
     def test_publishes_and_updates_only_myterm(self):
         for build in ("1", "2"):
@@ -49,6 +54,12 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(download.read_bytes(), self.ipa.read_bytes())
         self.assertEqual((self.folder / "myterm.png").read_bytes(), ICON.read_bytes())
         self.assertTrue((self.folder / "MyTerm-ios-1.0-1.ipa").is_file())
+
+    def test_lists_app_group_when_the_share_extension_is_present(self):
+        self.build("1", share=True)
+        publish(self.folder, self.ipa)
+        app = json.loads(self.catalog.read_bytes())["apps"][-1]
+        self.assertEqual(app["appPermissions"]["entitlements"], ["com.apple.security.application-groups"])
 
     def test_wrong_bundle_leaves_catalog_untouched(self):
         self.build("1", bundle="no.webeasy.app")

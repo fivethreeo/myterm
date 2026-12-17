@@ -19,7 +19,15 @@ xcodebuild -project MyTerm.xcodeproj -scheme MyTerm \
 package=$(mktemp -d "$root/build/myterm-ipa.XXXXXX")
 trap 'rm -rf -- "$package"' EXIT
 mkdir "$package/Payload"
-ditto build/Build/Products/Release-iphoneos/MyTerm.app "$package/Payload/MyTerm.app"
+app="$package/Payload/MyTerm.app"
+ditto build/Build/Products/Release-iphoneos/MyTerm.app "$app"
+
+# SideStore reads App Group entitlements from the binaries before re-signing.
+codesign --force --sign - "$app/PlugIns/MyTermActivity.appex"
+codesign --force --sign - --entitlements MyTerm/Share.entitlements "$app/PlugIns/MyTermShare.appex"
+codesign --force --sign - --entitlements MyTerm/Share.entitlements "$app"
+codesign --verify --deep --strict "$app"
+
 (cd "$package" && zip -qry MyTerm.ipa Payload)
 unzip -tq "$package/MyTerm.ipa"
 mv "$package/MyTerm.ipa" build/MyTerm.ipa

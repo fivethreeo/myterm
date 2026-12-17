@@ -1,64 +1,40 @@
-import AppIntents
 import Citadel
 import Foundation
 import SwiftUI
 
-struct UploadSharedFile: AppIntent {
-    static var title: LocalizedStringResource = "Upload File with MyTerm"
-    static var description = IntentDescription("Send a shared file to a saved SSH host.")
-    @available(iOS 26.0, *)
-    static var supportedModes: IntentModes { .foreground(.immediate) }
-    @available(iOS, introduced: 16.0, deprecated: 26.0)
-    static var openAppWhenRun: Bool { true }
-
-    @Parameter(title: "File") var file: IntentFile
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        try await SharedUploads.shared.receive(file)
-        return .result()
-    }
-}
-
-private enum UploadInputError: LocalizedError {
+enum UploadInputError: LocalizedError {
     case invalidFile
-    case uploadPending
 
     var errorDescription: String? {
         switch self {
         case .invalidFile: "Share a regular file, not a folder or link."
-        case .uploadPending: "Finish or close the current upload in MyTerm before sharing another file."
         }
     }
 }
 
-final class SharedUploadFile: Identifiable, Sendable {
+final class SharedUploadFile: Sendable {
     let filename: String
     let url: URL
-    var id: URL { url }
 
-    init(_ file: IntentFile) throws {
-        let name = file.filename
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
+    init(source: URL) throws {
+        let name = source.lastPathComponent
+        guard source.isFileURL, !name.isEmpty, name != ".", name != "..", !name.contains("/"),
+              !name.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
+              })
+        else {
             throw UploadInputError.invalidFile
         }
+        let accessed = source.startAccessingSecurityScopedResource()
+        defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+        let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw UploadInputError.invalidFile }
         let target = FileManager.default.temporaryDirectory.appendingPathComponent("myterm-upload-\(UUID())")
-        if let source = file.fileURL {
-            guard source.isFileURL else { throw UploadInputError.invalidFile }
-            let accessed = source.startAccessingSecurityScopedResource()
-            defer { if accessed { source.stopAccessingSecurityScopedResource() } }
-            let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            guard values.isRegularFile == true, values.isSymbolicLink != true else {
-                throw UploadInputError.invalidFile
-            }
-            do {
-                try FileManager.default.copyItem(at: source, to: target)
-            } catch {
-                try? FileManager.default.removeItem(at: target)
-                throw error
-            }
-        } else {
-            try file.data.write(to: target, options: .atomic)
+        do {
+            try FileManager.default.copyItem(at: source, to: target)
+        } catch {
+            try? FileManager.default.removeItem(at: target)
+            throw error
         }
         url = target
         filename = name
@@ -67,26 +43,7 @@ final class SharedUploadFile: Identifiable, Sendable {
     deinit { try? FileManager.default.removeItem(at: url) }
 }
 
-@MainActor
-final class SharedUploads: ObservableObject {
-    static let shared = SharedUploads()
-    @Published var pending: SharedUploadFile?
-    private var receiving = false
-
-    func receive(_ file: IntentFile) async throws {
-        guard !receiving, pending == nil else { throw UploadInputError.uploadPending }
-        receiving = true
-        defer { receiving = false }
-        let staged = try await Task.detached { try SharedUploadFile(file) }.value
-        try Task.checkCancellation()
-        pending = staged
-    }
-}
-
 struct SharedUploadView: View {
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("sshHosts") private var savedHosts = Data()
-    @AppStorage("selectedSSHHost") private var selectedSSHHost = ""
     @State private var hostID: UUID?
     @State private var directory = "Uploads"
     @State private var key: SavedSSHKey?
@@ -96,15 +53,14 @@ struct SharedUploadView: View {
     @State private var failure: String?
 
     let file: SharedUploadFile
+    let settings: ShareSettings?
+    let close: () -> Void
 
-    private var profiles: [SSHHostProfile] {
-        (try? JSONDecoder().decode([SSHHostProfile].self, from: savedHosts)) ?? []
-    }
-
+    private var profiles: [SSHHostProfile] { settings?.profiles ?? [] }
     private var profile: SSHHostProfile? { profiles.first { $0.id == hostID } }
     private var uploading: Bool { uploadTask != nil }
     private var fingerprint: String? {
-        profile.flatMap { UserDefaults.standard.string(forKey: $0.endpoint.pinKey) }
+        profile.flatMap { settings?.fingerprints[$0.endpoint.pinKey] }
     }
 
     private var components: [String]? {
@@ -124,7 +80,13 @@ struct SharedUploadView: View {
                 if let result {
                     Section("Uploaded") { Text(result) }
                 } else if profiles.isEmpty {
-                    Section { Text("Save and connect to an SSH host in MyTerm, then share the file again.") }
+                    Section {
+                        if ShareSettings.group == nil {
+                            Text("Shared settings are unavailable. Install MyTerm with its Share extension and App Group enabled.")
+                        } else {
+                            Text("Open MyTerm, save and connect to an SSH host, then share the file again.")
+                        }
+                    }
                 } else {
                     Section("Destination") {
                         Picker("Saved host", selection: $hostID) {
@@ -174,24 +136,25 @@ struct SharedUploadView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(result == nil ? "Close" : "Done") { dismiss() }
+                    Button(result == nil ? "Close" : "Done", action: close)
                         .disabled(uploading)
                 }
             }
         }
         .interactiveDismissDisabled(uploading)
         .onAppear {
-            hostID = profiles.first { $0.id.uuidString == selectedSSHHost }?.id ?? profiles.first?.id
+            hostID = profiles.first { $0.id.uuidString == settings?.selectedHost }?.id ?? profiles.first?.id
         }
         .onChange(of: hostID, initial: true) { _, _ in
-            if let id = profile?.keyID {
-                key = (try? SavedSSHKey.list())?.first { $0.id == id }
+            if let id = profile?.keyID, let group = ShareSettings.group {
+                key = (try? SavedSSHKey.list(sharingGroup: group))?.first { $0.id == id }
             } else {
                 key = nil
             }
             secret = ""
             failure = nil
         }
+        .onDisappear { uploadTask?.cancel() }
     }
 
     private func upload() {
@@ -199,7 +162,9 @@ struct SharedUploadView: View {
         let credential: Credential
         do {
             if let keyID = profile.keyID {
-                guard let data = try SavedSSHKey.load(keyID) else { throw SessionError.keychain }
+                guard let group = ShareSettings.group,
+                      let data = try SavedSSHKey.load(keyID, sharingGroup: group)
+                else { throw SessionError.keychain }
                 credential = .savedKey(data, passphrase: secret)
             } else {
                 credential = .password(secret)

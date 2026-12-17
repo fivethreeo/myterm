@@ -6,17 +6,17 @@ direction.
 
 ## Send a file from iPhone to the SSH host
 
-On the iPhone, set up the shortcut once:
+1. Open MyTerm after installing the update. Save an SSH host and connect to
+   verify its host key if you haven't already.
+2. In **Files**, share a file and choose **MyTerm**. If it isn't in the row of
+   apps, tap **More**. No Shortcut is needed.
+3. Confirm the saved host, enter your SSH password or saved-key passphrase if
+   needed, and tap **Upload**. Keep the share sheet open until it reports
+   success.
 
-1. In MyTerm, save an SSH host and connect to verify its host key.
-2. In **Shortcuts**, create a shortcut named **Upload with MyTerm**. In its
-   details, turn on **Show in Share Sheet** and set the input type to **Files**.
-3. Add MyTerm's **Upload File with MyTerm** action and set **File** to
-   **Shortcut Input**.
-
-In **Files**, share a file and pick **Upload with MyTerm**. Confirm the saved
-host, enter your SSH password or saved-key passphrase if needed, then tap
-**Upload**. Keep MyTerm open until it reports success.
+If you sideload, keep the MyTerm Share extension enabled and allow its App
+Group when signing. MyTerm only makes credentials available to the extension
+through the iOS Keychain; passwords and passphrases aren't saved.
 
 The default destination is `~/Uploads` on the remote account, not on the
 iPhone. You can enter a different subfolder, such as `Uploads/Receipts`.

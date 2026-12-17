@@ -93,15 +93,19 @@ struct SavedSSHKey: Identifiable {
 
     private static let service = "io.github.fivethreeo.myterm.shared-ssh-key"
 
-    private static func query(_ id: UUID? = nil) -> [String: Any] {
+    private static func query(_ id: UUID? = nil, sharingGroup: String? = nil) -> [String: Any] {
         var attributes: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                          kSecAttrService as String: service]
         if let id { attributes[kSecAttrAccount as String] = id.uuidString }
+        if let sharingGroup {
+            attributes[kSecAttrAccessGroup as String] = sharingGroup
+            attributes[kSecAttrService as String] = service + ".share"
+        }
         return attributes
     }
 
-    static func list() throws -> [Self] {
-        var attributes = query()
+    static func list(sharingGroup: String? = nil) throws -> [Self] {
+        var attributes = query(sharingGroup: sharingGroup)
         attributes[kSecReturnAttributes as String] = true
         attributes[kSecMatchLimit as String] = kSecMatchLimitAll
         var result: CFTypeRef?
@@ -117,8 +121,8 @@ struct SavedSSHKey: Identifiable {
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    static func load(_ id: UUID) throws -> Data? {
-        var attributes = query(id)
+    static func load(_ id: UUID, sharingGroup: String? = nil) throws -> Data? {
+        var attributes = query(id, sharingGroup: sharingGroup)
         attributes[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(attributes as CFDictionary, &result)
@@ -154,6 +158,26 @@ struct SavedSSHKey: Identifiable {
     static func remove(_ id: UUID) throws {
         let status = SecItemDelete(query(id) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw SessionError.keychain }
+    }
+
+    static func syncForSharing(_ ids: Set<UUID>, group: String) throws {
+        let shared = try list(sharingGroup: group)
+        for key in shared where !ids.contains(key.id) {
+            let status = SecItemDelete(query(key.id, sharingGroup: group) as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw SessionError.keychain }
+        }
+        let missing = ids.subtracting(shared.map(\.id))
+        guard !missing.isEmpty else { return }
+        for key in try list() where missing.contains(key.id) {
+            guard let data = try load(key.id) else { continue }
+            var attributes = query(key.id, sharingGroup: group)
+            attributes[kSecAttrLabel as String] = key.name
+            attributes[kSecAttrGeneric as String] = Data([key.requiresPassphrase ? 1 : 0]) + (key.publicKey ?? Data())
+            attributes[kSecValueData as String] = data
+            attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            let status = SecItemAdd(attributes as CFDictionary, nil)
+            guard status == errSecSuccess || status == errSecDuplicateItem else { throw SessionError.keychain }
+        }
     }
 
     static func migrate(from endpoint: Endpoint) throws {

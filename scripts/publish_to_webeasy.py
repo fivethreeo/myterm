@@ -52,6 +52,7 @@ def publish_app(store, ipa, source, original, *, prevent_downgrade=False):
     ipa_bytes = ipa.read_bytes()
     with zipfile.ZipFile(ipa) as archive:
         info = plistlib.loads(archive.read("Payload/MyTerm.app/Info.plist"))
+        has_native_share = "Payload/MyTerm.app/PlugIns/MyTermShare.appex/Info.plist" in archive.namelist()
     if info.get("CFBundleIdentifier") != BUNDLE_ID:
         raise ValueError("The IPA does not contain the MyTerm bundle.")
     version, build, minimum_os = (info[key] for key in
@@ -80,7 +81,7 @@ def publish_app(store, ipa, source, original, *, prevent_downgrade=False):
             "minOSVersion": minimum_os,
         }],
         "appPermissions": {
-            "entitlements": [],
+            "entitlements": ["com.apple.security.application-groups"] if has_native_share else [],
             "privacy": {key: value for key, value in info.items()
                         if key.endswith("UsageDescription") and isinstance(value, str)},
         },

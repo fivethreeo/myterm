@@ -6,13 +6,8 @@ import UniformTypeIdentifiers
 
 @main
 struct MyTermApp: App {
-    @StateObject private var uploads = SharedUploads.shared
-
     var body: some Scene {
-        WindowGroup {
-            ConnectionView()
-                .sheet(item: $uploads.pending) { SharedUploadView(file: $0) }
-        }
+        WindowGroup { ConnectionView() }
     }
 }
 
@@ -102,6 +97,8 @@ private struct ConnectionView: View {
                 connectionForm
             }
         }
+        .onChange(of: savedHosts, initial: true) { _, _ in syncShareSettings() }
+        .onChange(of: savedHostID) { _, _ in syncShareSettings() }
         .sheet(isPresented: $showKeyEditor) {
             KeyEditor(levels: KeyLevel.decode(savedLevels), prefixes: prefixes) { levels, prefixes in
                 if let data = try? KeyLevel.encode(levels) { savedLevels = data }
@@ -117,6 +114,7 @@ private struct ConnectionView: View {
                       message: Text("Compare this fingerprint for \(attempt.endpoint.address) with one from your server administrator.\n\n\(fingerprint)"),
                       primaryButton: .default(Text("Trust & Connect")) {
                           UserDefaults.standard.set(fingerprint, forKey: attempt.endpoint.pinKey)
+                          syncShareSettings()
                           self.attempt = .init(endpoint: attempt.endpoint, credential: attempt.credential,
                                                fingerprint: fingerprint, selectedKeyID: attempt.selectedKeyID)
                       },
@@ -126,6 +124,7 @@ private struct ConnectionView: View {
                       message: Text("Verify the new fingerprint before trusting \(endpoint.address) again."),
                       primaryButton: .destructive(Text("Forget")) {
                           UserDefaults.standard.removeObject(forKey: endpoint.pinKey)
+                          syncShareSettings()
                       },
                       secondaryButton: .cancel())
             case .forgetSavedKey(let id):
@@ -320,6 +319,10 @@ private struct ConnectionView: View {
 
     private func storeProfiles(_ profiles: [SSHHostProfile]) {
         if let data = try? JSONEncoder().encode(profiles) { savedHosts = data }
+    }
+
+    private func syncShareSettings() {
+        try? ShareSettings.update(profiles: profiles, selectedHost: savedHostID)
     }
 
     private func refreshSavedKeys() {

@@ -32,7 +32,7 @@ jobs:
           "$RUNNER_TEMP/myterm-download-checks"
       - name: Test remote send command and source publishing
         run: python3 -m unittest discover -s Tests -p 'test_*.py' -v
-      - name: Build unsigned IPA for SideStore or AltStore
+      - name: Build IPA for SideStore or AltStore
         run: sh scripts/build_ipa.sh "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@v4
         with:

@@ -114,7 +114,7 @@ xnoremap <Leader>tc :Tyank<CR>
 
 Open `MyTerm.xcodeproj` in Xcode 26+ and run **MyTerm** on an iOS 17+ simulator. To run on a device from Xcode, set your team under **Signing & Capabilities**.
 
-For an unsigned IPA and source hosting, see [Building and sideloading MyTerm](docs/sidestore.md).
+For a sideload IPA and source hosting, see [Building and sideloading MyTerm](docs/sidestore.md).
 
 ## Checks
 
